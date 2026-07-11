@@ -5,7 +5,8 @@
 
 namespace Aegis {
 
-ConnectionTracker::ConnectionTracker(int fp_id) : fp_id_(fp_id) {
+ConnectionTracker::ConnectionTracker(int fp_id) {
+    (void)fp_id;
     buckets_ = std::make_unique<uint32_t[]>(BucketCount);
     std::fill_n(buckets_.get(), BucketCount, 0xFFFFFFFF);
 

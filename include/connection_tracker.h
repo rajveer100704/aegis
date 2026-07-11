@@ -55,8 +55,6 @@ public:
     void forEach(std::function<void(const Connection&)> callback) const;
 
 private:
-    int fp_id_;
-    
     // Flat pre-allocated arrays
     std::unique_ptr<uint32_t[]> buckets_; // Size BucketCount
     std::unique_ptr<ConnectionNode[]> nodes_; // Size MaxConnections
