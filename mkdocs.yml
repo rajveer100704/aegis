@@ -1,0 +1,82 @@
+site_name: Aegis Packet Framework
+site_description: High-Performance Zero-Copy Packet Processing Framework in Modern C++17
+site_author: rajveer100704
+site_url: https://rajveer100704.github.io/aegis/
+repo_name: rajveer100704/aegis
+repo_url: https://github.com/rajveer100704/aegis
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences
+
+nav:
+  - Home: index.md
+  - Getting Started:
+    - Quick Start: index.md#getting-started
+    - Windows Setup: WINDOWS_SETUP.md
+    - DPI Tutorial: 00_TUTORIAL.md
+  - Requirements:
+    - Product Requirements (PRD): 01_PRD.md
+    - Technical Requirements (TRD): 02_TRD.md
+  - Architecture Design:
+    - Overview: 03_ARCHITECTURE.md
+    - Concurrency Model: 05_CONCURRENCY.md
+    - Memory Architecture: 06_MEMORY_ARCHITECTURE.md
+    - Networking Stack: 07_NETWORKING.md
+    - Rule Engine: 08_RULE_ENGINE.md
+    - Dependency Graph: 19_DEPENDENCY_GRAPH.md
+    - State Machines: 14_STATE_MACHINES.md
+    - Configuration Schema: 20_CONFIGURATION_SCHEMA.md
+    - Error Handling: 18_ERROR_HANDLING.md
+  - Performance & Optimization:
+    - Performance Tuning: 04_PERFORMANCE.md
+    - Benchmark Methodology: 09_BENCHMARK.md
+    - Optimization Log: 15_OPTIMIZATION_LOG.md
+    - Complexity Analysis: 16_COMPLEXITY_TABLE.md
+  - Architecture Decision Records (ADR):
+    - ADR 0001 Ring Buffer: adr/0001-ring-buffer.md
+    - ADR 0002 Flow Table: adr/0002-flow-table.md
+    - ADR 0003 Memory Pool: adr/0003-memory-pool.md
+    - ADR 0004 Thread Model: adr/0004-thread-model.md
+    - ADR 0005 Rule Engine: adr/0005-rule-engine.md
+    - ADR 0006 Zero Copy: adr/0006-zero-copy.md
+    - ADR 0007 Polling Writer: adr/0007-polling-writer.md
+  - Developer Reference:
+    - Coding Standards: 10_CODING_STANDARDS.md
+    - Engineering Trade-offs: 11_TRADEOFFS.md
+    - Risk & Failure Analysis: 13_RISK_ANALYSIS.md
+    - Design Constraints: 17_DESIGN_CONSTRAINTS.md
+    - Plugin API Roadmap: 21_PLUGIN_API.md
+  - Interview Notes: 12_INTERVIEW_APPENDIX.md
+  - Future Roadmap: ROADMAP.md
