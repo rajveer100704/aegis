@@ -1,0 +1,82 @@
+# Prerequisites
+*.d
+
+# Compiled Object files
+*.slo
+*.lo
+*.o
+*.obj
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Compiled Dynamic libraries
+*.so
+*.dylib
+*.dll
+
+# Fortran compiled modules
+*.mod
+*.smod
+
+# Compiled Static libraries
+*.lai
+*.la
+*.a
+*.lib
+
+# Executables
+*.exe
+*.out
+*.app
+
+# Intermediate / Build artifacts
+[Bb]uild/
+[Dd]ebug/
+[Rr]elease/
+x64/
+[Aa]rchive/
+
+# CMake files
+CMakeCache.txt
+CMakeFiles/
+CMakeSettings.json
+CMakePresets.json
+cmake_install.cmake
+install_manifest.txt
+compile_commands.json
+
+# Visual Studio files
+.vs/
+*.sln
+*.slnx
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# IDEs (CLions, VS Code, Rider)
+.idea/
+.vscode/
+.clion.source.config
+
+# OS specific files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Test outputs and logs
+*.log
+*.tlog
+*.recipe
+*.iobj
+*.ipdb
+output.pcap
