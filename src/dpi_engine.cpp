@@ -56,12 +56,13 @@ bool DPIEngine::processFile(const std::string& input_file, const std::string& ou
     
     // Start Ingestion Reader Thread
     processing_complete_.store(false, std::memory_order_release);
+    reader_success_.store(true, std::memory_order_release);
     reader_thread_ = std::thread(&DPIEngine::readerThreadFunc, this, input_file);
     
     waitForCompletion();
     
     stop();
-    return true;
+    return reader_success_.load(std::memory_order_acquire);
 }
 
 void DPIEngine::start() {
@@ -105,6 +106,33 @@ void DPIEngine::waitForCompletion() {
     bool queues_empty = false;
     while (!queues_empty) {
         queues_empty = true;
+        
+        // 1. Check Load Balancer input queues
+        for (int i = 0; i < config_.num_load_balancers; ++i) {
+            if (!lb_manager_->getLB(i).getInputQueue().empty()) {
+                queues_empty = false;
+                break;
+            }
+        }
+        if (!queues_empty) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+        }
+        
+        // 2. Check Worker input queues
+        int num_workers = config_.num_load_balancers * config_.workers_per_lb;
+        for (int i = 0; i < num_workers; ++i) {
+            if (!worker_manager_->getWorker(i).getInputQueue().empty()) {
+                queues_empty = false;
+                break;
+            }
+        }
+        if (!queues_empty) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+        }
+        
+        // 3. Check Worker-to-Writer output queues
         for (auto* q : raw_writer_queues_) {
             if (!q->empty()) {
                 queues_empty = false;
@@ -112,7 +140,7 @@ void DPIEngine::waitForCompletion() {
             }
         }
         if (!queues_empty) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
     }
     
@@ -120,13 +148,19 @@ void DPIEngine::waitForCompletion() {
 }
 
 void DPIEngine::readerThreadFunc(const std::string& input_file) {
+    std::cout << "[Reader] Opening input file: " << input_file << std::endl;
     PcapReader reader;
     if (!reader.open(input_file)) {
+        std::cerr << "[Reader] Error: Failed to open input file: " << input_file << std::endl;
+        reader_success_.store(false, std::memory_order_release);
         processing_complete_.store(true, std::memory_order_release);
         return;
     }
     
+    std::cout << "[Reader] Successfully opened PCAP file" << std::endl;
     if (!writeOutputHeader(reader.getGlobalHeader())) {
+        std::cerr << "[Reader] Error: Failed to write PCAP global header to output" << std::endl;
+        reader_success_.store(false, std::memory_order_release);
         processing_complete_.store(true, std::memory_order_release);
         return;
     }

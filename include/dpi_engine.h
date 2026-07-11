@@ -99,6 +99,7 @@ private:
     // Control
     std::atomic<bool> running_{false};
     std::atomic<bool> processing_complete_{false};
+    std::atomic<bool> reader_success_{true};
     
     // Reader thread
     std::thread reader_thread_;

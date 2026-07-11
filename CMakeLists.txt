@@ -40,3 +40,10 @@ add_executable(aegis_benchmark
     tests/aegis_benchmark.cpp
     ${SOURCES}
 )
+
+# Copy sample PCAP file to build directory for test execution
+configure_file(
+    ${CMAKE_SOURCE_DIR}/samples/sample_capture.pcap
+    ${CMAKE_BINARY_DIR}/samples/sample_capture.pcap
+    COPYONLY
+)
