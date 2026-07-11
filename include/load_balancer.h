@@ -40,7 +40,6 @@ public:
 
 private:
     int lb_id_;
-    int worker_start_id_;
     int num_workers_;
     
     // Input queue from Ingestion Reader
@@ -87,7 +86,6 @@ public:
 
 private:
     std::vector<std::unique_ptr<LoadBalancer>> lbs_;
-    int workers_per_lb_;
 };
 
 } // namespace Aegis

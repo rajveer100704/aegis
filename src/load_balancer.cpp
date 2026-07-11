@@ -7,9 +7,9 @@ LoadBalancer::LoadBalancer(int lb_id,
                            std::vector<LockFreeSPSCQueue<PacketView, 8192>*> worker_queues,
                            int worker_start_id)
     : lb_id_(lb_id), 
-      worker_start_id_(worker_start_id), 
       num_workers_(static_cast<int>(worker_queues.size())), 
       worker_queues_(std::move(worker_queues)) {
+    (void)worker_start_id;
     per_worker_counts_.resize(num_workers_, 0);
 }
 
@@ -66,8 +66,8 @@ LoadBalancer::LBStats LoadBalancer::getStats() const noexcept {
 }
 
 LBManager::LBManager(int num_lbs, int workers_per_lb,
-                     std::vector<LockFreeSPSCQueue<PacketView, 8192>*> worker_queues)
-    : workers_per_lb_(workers_per_lb) {
+                     std::vector<LockFreeSPSCQueue<PacketView, 8192>*> worker_queues) {
+    (void)workers_per_lb;
     lbs_.reserve(num_lbs);
     for (int i = 0; i < num_lbs; ++i) {
         std::vector<LockFreeSPSCQueue<PacketView, 8192>*> lb_queues;
