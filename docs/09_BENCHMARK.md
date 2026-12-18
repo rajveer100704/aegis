@@ -58,7 +58,7 @@ log.
   the JSON key is `git_dirty_at_configure` for schema compatibility), timer
   source and calibration, measured timer overhead and steady_clock resolution, affinity, UTC timestamp. (The command line is not recorded; it is given with each published result.)
 
-## 4. Current results
+## 4. Results at `b9aaf41` (first measured commit)
 
 **Run:** 2026-12-18, commit `b9aaf41` (clean tree), AMD Ryzen 5 7530U
 (6C/12T), Windows 11 build 26100, MinGW-w64 GCC 15.2.0, Release
@@ -111,6 +111,107 @@ blocked-wildcard case matches the last pattern.
 * SPSC throughput depends strongly on whether the two threads share a
   physical core. Without pinning, that is decided by the scheduler, which
   explains the 18 M standard deviation.
+
+## 4b. Final commit `8e7e7b6`: re-measurement and comparison
+
+**Runs.** On 2026-12-18 there were three sessions on the same laptop and
+toolchain as §4: a fresh Release configure at `8e7e7b6` (clean tree;
+`git_sha`/`git_dirty_at_configure` in the JSON confirm it), no pinning, AC
+power, and normal desktop background load (other applications running).
+Total CPU load sampled every 5 s across all three sessions, the benchmark
+included: median 21%, maximum 47%. Commands:
+
+```
+aegis_benchmark --warmup 5 --reps 10 --flows 4000 --json …_run1.json --csv …_run1.csv
+aegis_benchmark --warmup 5 --reps 10 --flows 4000 --json …_run2.json --csv …_run2.csv
+aegis_benchmark --only pipeline --warmup 5 --reps 30 --flows 4000 --json …_pipeline30.json --csv …_pipeline30.csv
+```
+
+Files: `docs/benchmarks/results/2026-12-18_win11_mingw-gcc15_8e7e7b6_{run1,run2,pipeline30}.{json,csv,txt}`.
+All 23 + 23 + 2 results report `ok`, every `RuleReader` case reports
+0 heap allocations per lookup, and the pipeline oracle matched in every
+repetition.
+
+**Code under test.** Between `b9aaf41` and `8e7e7b6`, the sources of the rule
+manager, packet pool and parser are unchanged. Every queue change is inside
+`#if defined(AEGIS_QUEUE_CONTRACT_CHECKS)`, which is off in these builds; the
+`#else` branch is the original code. The engine gained diagnostics and
+stricter success accounting, which only run after the pipeline has finished.
+**The benchmarked Release hot paths are therefore source-identical**, and
+any difference below reflects the measurement environment, not the code.
+
+**Classification rule**, fixed before looking at the numbers. Compare each new
+session's 95% CI of the mean with the `b9aaf41` CI:
+
+* both overlap → *noise*;
+* both lie entirely on the same side → *shift*;
+* one overlaps and the other does not → *inconclusive*;
+* they lie on opposite sides → *sessions disagree*.
+
+Cells are median [95% CI of the mean]; the median can fall outside the CI of
+the mean.
+
+| Benchmark | Unit | `b9aaf41` | `8e7e7b6` session 1 | `8e7e7b6` session 2 | Verdict |
+|---|---|---|---|---|---|
+| spsc_throughput_u64 | items/s | 89.13 M [71.86 M–98.08 M] | 88.85 M [79.52 M–98.93 M] | 100.18 M [92.32 M–113.09 M] | noise |
+| spsc_throughput_packetview | items/s | 16.55 M [14.58 M–19.40 M] | 17.86 M [14.84 M–20.53 M] | 15.39 M [14.08 M–17.72 M] | noise |
+| spsc_push_latency_contended | ns/op | 60.1 [59.2–73.0] | 60.1 [56.5–75.8] | 70.1 [60.6–77.7] | noise |
+| spsc_pop_latency_contended | ns/op | 60.1 [51.2–69.1] | 60.1 [53.8–76.5] | 50.1 [50.4–57.8] | noise |
+| spsc_push_pop_uncontended | ns/op | 2.71 [2.62–2.75] | 1.71 [1.49–2.41] | 2.02 [1.63–2.33] | shift ↑ (better) |
+| pool_acquire_release_cycle | ns/cycle | 14.4 [13.0–15.2] | 10.4 [10.0–13.1] | 14.6 [12.3–20.9] | noise |
+| pool_batch_acquire_release | ns/cycle | 26.0 [23.1–28.1] | 20.9 [19.6–22.2] | 37.3 [32.3–43.8] | inconclusive (sessions disagree) |
+| parser_tcp_syn | ns/packet | 43.9 [42.8–50.5] | 44.2 [41.8–50.3] | 45.8 [43.7–48.6] | noise |
+| parser_tls_client_hello | ns/packet | 48.4 [46.6–50.7] | 44.5 [42.1–50.4] | 47.5 [43.4–49.9] | noise |
+| parser_http_get | ns/packet | 47.0 [43.2–49.9] | 48.4 [45.0–51.5] | 48.3 [45.4–50.2] | noise |
+| parser_dns_query | ns/packet | 50.3 [49.0–52.3] | 52.2 [49.4–54.6] | 49.8 [47.7–52.3] | noise |
+| rules_reader_check_allow_long_domain | ns/lookup | 365 [336–400] | 366 [332–397] | 273 [266–308] | inconclusive |
+| rules_shouldBlock_allow_long_domain | ns/lookup | 371 [344–415] | 410 [363–442] | 298 [285–330] | inconclusive |
+| rules_reader_check_block_exact_ip | ns/lookup | 22.4 [21.9–23.0] | 24.2 [23.1–24.4] | 21.3 [21.1–22.3] | inconclusive |
+| rules_shouldBlock_block_exact_ip | ns/lookup | 351 [348–383] | 533 [461–576] | 364 [353–411] | inconclusive |
+| rules_reader_check_block_cidr | ns/lookup | 23.1 [23.0–23.4] | 26.3 [24.7–31.9] | 25.7 [24.7–29.0] | shift ↓ (worse) |
+| rules_shouldBlock_block_cidr | ns/lookup | 388 [378–430] | 499 [464–536] | 405 [384–432] | inconclusive |
+| rules_reader_check_block_exact_domain | ns/lookup | 171 [138–183] | 186 [170–201] | 141 [130–164] | noise |
+| rules_shouldBlock_block_exact_domain | ns/lookup | 345 [301–364] | 276 [267–303] | 275 [261–300] | inconclusive |
+| rules_reader_check_block_wildcard_domain | ns/lookup | 664 [628–689] | 685 [665–695] | 520 [515–558] | inconclusive |
+| rules_shouldBlock_block_wildcard_domain | ns/lookup | 859 [821–899] | 847 [811–885] | 689 [664–711] | inconclusive |
+| pcap_read_parse_only | packets/s | 1.73 M [1.65 M–2.12 M] | 2.39 M [2.11 M–2.50 M] | 2.27 M [2.10 M–2.42 M] | noise |
+
+**Reading the verdicts.**
+
+* No result is an improvement or regression caused by code, because the code
+  is identical.
+* The two "shift" verdicts (uncontended SPSC push+pop faster, `RuleReader` CIDR
+  check about 3 ns slower) are consistent between today's sessions. They
+  differ from the earlier session, so they reflect a change in machine state
+  between sessions (for example clock or boost behaviour, or background load).
+  This shows that the classification rule alone cannot separate environment
+  from code.
+* Several cases differ by 15–50% between two back-to-back sessions of the same
+  binary, for example `rules_shouldBlock_block_exact_ip` at 533 vs 364 ns. On
+  this machine, differences smaller than that should not be interpreted.
+* Contended SPSC per-operation percentiles were stable in all three sessions:
+  p50 50–60 ns and p99 150–220 ns for both operations; p99.9 461–561 ns
+  (push) and 170–230 ns (pop). All include the ≈ 40 ns timer overhead and are
+  upper bounds on the operation cost.
+
+**Pipeline (`pipeline_end_to_end`, 1 LB × 2 workers, 53,884 packets).**
+
+| Session | Reps | Median | 95% CI of mean | Min – max of repetitions | CV |
+|---|---|---|---|---|---|
+| `b9aaf41` | 10 | 336 k/s | 252 k – 793 k | 152 k – 970 k | 0.72 |
+| `8e7e7b6` session 1 | 10 | 411 k/s | 162 k – 775 k | 43 k – 1.19 M | 0.91 |
+| `8e7e7b6` session 2 | 10 | 32 k/s | 15 k – 59 k | 7 k – 93 k | 0.83 |
+| `8e7e7b6` pipeline-only | 30 | 200 k/s | 197 k – 484 k | 10 k – 1.17 M | 1.13 |
+
+Individual repetitions span more than two orders of magnitude, while every
+repetition produced identical, oracle-verified output. With five spin-waiting
+threads (64 × `pause`, then `yield`) sharing a desktop CPU with other
+applications, throughput is dominated by how the OS schedules those threads:
+the fastest repetitions reach about 1 M packets/s, while others in the same
+session run 10–100× slower. **The pipeline result is inconclusive.** No throughput claim, improvement or regression is made. A
+meaningful end-to-end figure needs pinned threads on otherwise idle cores
+(`--pin` covers only the microbenchmarks), more repetitions, and ideally
+blocking waits instead of spinning.
 
 ## 5. Historical results (v1.0, not comparable)
 

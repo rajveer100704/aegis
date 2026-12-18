@@ -1,0 +1,144 @@
+=================================================================
+ AEGIS BENCHMARK SUITE
+=================================================================
+ cpu            : AMD Ryzen 5 7530U with Radeon Graphics
+ logical cpus   : 12 (hardware_concurrency 12)
+ os / kernel    : Windows 10.0 build 26100 / n/a
+ arch           : x86_64
+ compiler       : gcc 15.2.0 (MinGW-w64), __cplusplus 201703
+ build          : Release [-O3 -DNDEBUG -march=native] sanitizer=none
+ commit         : 8e7e7b67483a3a60cfa6842fd304bf4621763218 (tracked files dirty at build: false)
+ timestamp      : 2026-12-18T12:03:42Z
+ timer          : tsc (0.501 ns/tick, invariant TSC: yes, read-pair overhead 40.08 ns, steady_clock step 100 ns)
+ affinity       : disabled
+ repetitions    : 5 warm-up + 10 measured
+=================================================================
+
+spsc_throughput_u64  [items/s, higher is better]
+  Producer and consumer threads transfer N sequence numbers through a capacity-65536 queue; rate = N / (first push .. last pop). Order verified.
+  reps=10  min=8.418e+07  median=1.002e+08  mean=1.027e+08  stddev=1.452e+07  95% CI(mean)=[9.232e+07, 1.131e+08]
+  items_per_rep=1e+07
+  queue_capacity=6.554e+04
+  item_size_bytes=8
+  full_retries_per_item=0.01103
+  empty_retries_per_item=0.03453
+
+spsc_throughput_packetview  [items/s, higher is better]
+  As above with the pipeline's element type (PacketView) and capacity 8192.
+  reps=10  min=1.233e+07  median=1.539e+07  mean=1.59e+07  stddev=2.545e+06  95% CI(mean)=[1.408e+07, 1.772e+07]
+  items_per_rep=1e+07
+  queue_capacity=8192
+  item_size_bytes=128
+  full_retries_per_item=0.002692
+  empty_retries_per_item=0.4168
+
+spsc_push_latency_contended  [ns/op (per-rep median), lower is better]
+  Duration of one successful tryPush while the other side runs concurrently (uint64_t, capacity 1024). Excludes retry/wait time; includes one timer read pair (see timer_overhead_ns).
+  reps=10  min=60.11  median=70.13  mean=69.13  stddev=12  95% CI(mean)=[60.55, 77.71]
+  pooled per-op samples=1250000  p50=60.11 ns  p95=120.2 ns  p99=220.4 ns  p99.9=490.9 ns  max=1.662e+05 ns
+  ops_per_rep=2e+06
+  sample_every=16
+
+spsc_pop_latency_contended  [ns/op (per-rep median), lower is better]
+  Duration of one successful tryPop while the other side runs concurrently (uint64_t, capacity 1024). Excludes retry/wait time; includes one timer read pair (see timer_overhead_ns).
+  reps=10  min=50.1  median=50.1  mean=54.1  stddev=5.174  95% CI(mean)=[50.4, 57.8]
+  pooled per-op samples=1250000  p50=50.1 ns  p95=120.2 ns  p99=160.3 ns  p99.9=230.4 ns  max=5.911e+04 ns
+  ops_per_rep=2e+06
+  sample_every=16
+
+spsc_push_pop_uncontended  [ns/op, lower is better]
+  Single thread: batches of 512 tryPush followed by 512 tryPop on a hot queue (uint64_t, capacity 1024); batch time / ops.
+  reps=10  min=1.431  median=2.024  mean=1.982  stddev=0.4905  95% CI(mean)=[1.631, 2.333]
+
+pool_acquire_release_cycle  [ns/cycle, lower is better]
+  Single thread: acquireBlock() immediately followed by releaseBlock().
+  reps=10  min=10.76  median=14.65  mean=16.62  stddev=6.022  95% CI(mean)=[12.32, 20.93]
+  cycles_per_rep=5e+06
+
+pool_batch_acquire_release  [ns/cycle, lower is better]
+  Single thread: acquire 512 blocks, touch first byte, release all 512 (rotates the FIFO free list).
+  reps=10  min=27.86  median=37.26  mean=38.03  stddev=8.079  95% CI(mean)=[32.25, 43.81]
+
+parser_tcp_syn  [ns/packet, lower is better]
+  PacketParser::parse() on a validated tcp_syn frame (54 bytes); result fields folded into a checksum.
+  reps=10  min=41.42  median=45.75  mean=46.17  stddev=3.392  95% CI(mean)=[43.74, 48.59]
+
+parser_tls_client_hello  [ns/packet, lower is better]
+  PacketParser::parse() on a validated tls_client_hello frame (145 bytes); result fields folded into a checksum.
+  reps=10  min=40.13  median=47.53  mean=46.65  stddev=4.545  95% CI(mean)=[43.4, 49.9]
+
+parser_http_get  [ns/packet, lower is better]
+  PacketParser::parse() on a validated http_get frame (157 bytes); result fields folded into a checksum.
+  reps=10  min=40.58  median=48.28  mean=47.79  stddev=3.377  95% CI(mean)=[45.38, 50.21]
+
+parser_dns_query  [ns/packet, lower is better]
+  PacketParser::parse() on a validated dns_query frame (90 bytes); result fields folded into a checksum.
+  reps=10  min=46.21  median=49.85  mean=49.98  stddev=3.179  95% CI(mean)=[47.71, 52.25]
+
+rules_reader_check_allow_long_domain  [ns/lookup, lower is better]
+  RuleReader::check() (worker hot path: cached snapshot, allocation-free). Rule set: 1000 exact domains, 50 wildcards, 200 IPs, 20 CIDRs, 1 port.
+  reps=10  min=264.1  median=272.6  mean=287  stddev=29.4  95% CI(mean)=[266, 308.1]
+  heap_allocations_per_lookup=0
+
+rules_shouldBlock_allow_long_domain  [ns/lookup, lower is better]
+  RuleManager::shouldBlock() (diagnostic path: shared_ptr atomic_load + detail string on match).
+  reps=10  min=286.2  median=297.6  mean=307.6  stddev=31.63  95% CI(mean)=[285, 330.2]
+  heap_allocations_per_lookup=0
+
+rules_reader_check_block_exact_ip  [ns/lookup, lower is better]
+  RuleReader::check() (worker hot path: cached snapshot, allocation-free). Rule set: 1000 exact domains, 50 wildcards, 200 IPs, 20 CIDRs, 1 port.
+  reps=10  min=20.93  median=21.29  mean=21.72  stddev=0.87  95% CI(mean)=[21.1, 22.34]
+  heap_allocations_per_lookup=0
+
+rules_shouldBlock_block_exact_ip  [ns/lookup, lower is better]
+  RuleManager::shouldBlock() (diagnostic path: shared_ptr atomic_load + detail string on match).
+  reps=10  min=343.4  median=364.1  mean=382.2  stddev=40.24  95% CI(mean)=[353.4, 411]
+  heap_allocations_per_lookup=0
+
+rules_reader_check_block_cidr  [ns/lookup, lower is better]
+  RuleReader::check() (worker hot path: cached snapshot, allocation-free). Rule set: 1000 exact domains, 50 wildcards, 200 IPs, 20 CIDRs, 1 port.
+  reps=10  min=24.58  median=25.66  mean=26.83  stddev=3.016  95% CI(mean)=[24.68, 28.99]
+  heap_allocations_per_lookup=0
+
+rules_shouldBlock_block_cidr  [ns/lookup, lower is better]
+  RuleManager::shouldBlock() (diagnostic path: shared_ptr atomic_load + detail string on match).
+  reps=10  min=365  median=405.4  mean=408.2  stddev=33.82  95% CI(mean)=[384, 432.4]
+  heap_allocations_per_lookup=0
+
+rules_reader_check_block_exact_domain  [ns/lookup, lower is better]
+  RuleReader::check() (worker hot path: cached snapshot, allocation-free). Rule set: 1000 exact domains, 50 wildcards, 200 IPs, 20 CIDRs, 1 port.
+  reps=10  min=120.2  median=140.8  mean=147  stddev=23.59  95% CI(mean)=[130.1, 163.9]
+  heap_allocations_per_lookup=0
+
+rules_shouldBlock_block_exact_domain  [ns/lookup, lower is better]
+  RuleManager::shouldBlock() (diagnostic path: shared_ptr atomic_load + detail string on match).
+  reps=10  min=243.8  median=275.1  mean=280.5  stddev=26.95  95% CI(mean)=[261.2, 299.7]
+  heap_allocations_per_lookup=1
+
+rules_reader_check_block_wildcard_domain  [ns/lookup, lower is better]
+  RuleReader::check() (worker hot path: cached snapshot, allocation-free). Rule set: 1000 exact domains, 50 wildcards, 200 IPs, 20 CIDRs, 1 port.
+  reps=10  min=512  median=520  mean=536.6  stddev=29.87  95% CI(mean)=[515.2, 558]
+  heap_allocations_per_lookup=0
+
+rules_shouldBlock_block_wildcard_domain  [ns/lookup, lower is better]
+  RuleManager::shouldBlock() (diagnostic path: shared_ptr atomic_load + detail string on match).
+  reps=10  min=644  median=689.1  mean=687.8  stddev=32.74  95% CI(mean)=[664.3, 711.2]
+  heap_allocations_per_lookup=1
+
+pcap_read_parse_only  [packets/s, higher is better]
+  Single thread: PcapReader::readNextPacket + PacketParser::parse over the corpus file (file served from OS page cache after warm-up). Baseline for the I/O share of the pipeline.
+  reps=10  min=1.872e+06  median=2.274e+06  mean=2.263e+06  stddev=2.239e+05  95% CI(mean)=[2.102e+06, 2.423e+06]
+
+pipeline_end_to_end  [packets/s, higher is better]
+  DPIEngine::processFile(): reader -> 1 LB -> 2 workers -> writer, rules installed, output PCAP written. Includes thread start/join and file I/O. Offline PCAP replay on a shared machine; not representative of NIC/exchange traffic.
+  reps=10  min=7187  median=3.15e+04  mean=3.669e+04  stddev=3.05e+04  95% CI(mean)=[1.487e+04, 5.85e+04]
+  packets=5.388e+04
+  bytes=9.998e+06
+  flows=4000
+  forwarded=4.56e+04
+  dropped=7862
+  parse_errors=417
+  load_balancers=1
+  workers=2
+  pipeline_threads=5
+  affinity: pipeline threads are not pinned

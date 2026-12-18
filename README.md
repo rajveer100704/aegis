@@ -177,22 +177,23 @@ build/aegis_benchmark --help
 
 Full methodology, environment and raw data: [docs/09_BENCHMARK.md](docs/09_BENCHMARK.md) and [`docs/benchmarks/results/`](docs/benchmarks/results/). The numbers below are microbenchmarks of individual components on one laptop. They are **not** end-to-end packet latency and **not** line-rate network throughput.
 
-**Current (2026-12-18, commit `b9aaf41`)**: AMD Ryzen 5 7530U, Windows 11 (build 26100), MinGW-w64 GCC 15.2.0, `-O3 -march=native`, no CPU pinning. 5 warm-up + 10 measured repetitions; median with 95% CI of the mean.
+**Measurements**: AMD Ryzen 5 7530U, Windows 11 (build 26100), MinGW-w64 GCC 15.2.0, `-O3 -march=native`, no CPU pinning, normal desktop background load. Each session is 5 warm-up + 10 measured repetitions. The figures are medians; the 95% CIs are in [docs/09_BENCHMARK.md](docs/09_BENCHMARK.md). The final commit `8e7e7b6` was measured in two independent sessions. Between `b9aaf41` and `8e7e7b6` the Release code on these benchmarked paths is identical.
 
-| Benchmark | Median | 95% CI (mean) |
-| :--- | ---: | :--- |
-| SPSC throughput, 8-byte items, 2 threads | 89.1 M items/s | 71.9 – 98.1 M |
-| SPSC throughput, 128-byte `PacketView`, 2 threads | 16.5 M items/s | 14.6 – 19.4 M |
-| SPSC push, successful op only, contended (p50 / p99) | 60 / 210 ns | timer overhead ≈ 40 ns included |
-| SPSC push+pop, single thread | 2.7 ns/op | 2.62 – 2.75 |
-| Pool acquire+release | 14.4 ns | 13.0 – 15.2 |
-| Parser, TLS ClientHello | 48.4 ns/packet | 46.6 – 50.7 |
-| Rule check (`RuleReader`), CIDR hit | 23.1 ns | 23.0 – 23.4 |
-| Rule check, allowed 47-char domain (1000 exact + 50 wildcard rules) | 365 ns | 336 – 400 |
-| PCAP read+parse, single thread (file in OS cache) | 1.73 M packets/s | 1.65 – 2.12 M |
-| Offline replay pipeline, 1 LB × 2 workers (5 threads), 53,884 packets | 336 k packets/s | 252 – 793 k (very noisy) |
+| Benchmark | `b9aaf41` | `8e7e7b6` session 1 | `8e7e7b6` session 2 |
+| :--- | ---: | ---: | ---: |
+| SPSC throughput, 8-byte items, 2 threads (M items/s) | 89.1 | 88.9 | 100.2 |
+| SPSC throughput, 128-byte `PacketView`, 2 threads (M items/s) | 16.5 | 17.9 | 15.4 |
+| SPSC push, successful op only, contended, p50 / p99 (ns, incl. ≈ 40 ns timer overhead) | 60 / 210 | 60 / 150 | 60 / 220 |
+| SPSC push+pop, single thread (ns/op) | 2.7 | 1.7 | 2.0 |
+| Pool acquire+release (ns) | 14.4 | 10.4 | 14.7 |
+| Parser, TLS ClientHello (ns/packet) | 48.4 | 44.5 | 47.5 |
+| Rule check (`RuleReader`), CIDR hit (ns) | 23.1 | 26.3 | 25.7 |
+| Rule check, allowed 47-char domain, 1000 exact + 50 wildcard rules (ns) | 365 | 366 | 273 |
+| PCAP read+parse, single thread, file in OS cache (M packets/s) | 1.73 | 2.39 | 2.27 |
 
-The pipeline figure includes file read and write and spin-waiting threads on a 12-thread laptop. Its run-to-run spread is large, so it should not be used to compare small changes.
+Differences of this size also appear between the two back-to-back sessions of identical code, so none of them is evidence of an improvement or a regression.
+
+**Offline replay pipeline** (1 LB × 2 workers = 5 spin-waiting threads; 53,884 packets including file read and write): individual repetitions ranged from **7 k to 1.19 M packets/s** across 50 repetitions in three sessions. A 30-repetition run gave a median of 200 k packets/s (95% CI of the mean: 197 k – 484 k). The output was identical and correct in every repetition. On this machine, the end-to-end figure is dominated by OS scheduling of the spinning threads, so it is **not** a meaningful single throughput number and must not be used to compare changes.
 
 **Historical (v1.0 README, MSVC 2022, earlier harness)**: SPSC 16.03 M ops/s, pool 11.08 ns, parser 74.80 ns. These figures came from single runs with no repetitions or confidence intervals, and the old "latency" included time spent waiting on the queue. They are not directly comparable with the table above.
 
