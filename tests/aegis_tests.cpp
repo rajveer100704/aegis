@@ -8,6 +8,7 @@
 #include <functional>
 #include <initializer_list>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -1612,6 +1613,36 @@ void testEnginePartialStartupFailureCleanup() {
     removeArtifacts({in, out});
 }
 
+// Regression (PR #1 review): processFile() validates the input before it
+// truncates the output, so with input == output the reader could validate the
+// header, the output open then truncated the capture, and the run could
+// report success with a partial file. The same file must be rejected,
+// whatever path spelling refers to it, and left untouched.
+void testEngineRejectsSameInputAndOutput() {
+    std::cout << "[Test] Engine rejects input and output that are the same file..." << std::endl;
+    CorpusOptions opt;
+    opt.num_flows = 400;   // larger than one stream buffer
+    auto corpus = generateCorpus(opt);
+    const std::string in = tempPath("same_file.pcap");
+    AEGIS_ASSERT(writePcap(in, corpusRecords(corpus)));
+    auto readAll = [](const std::string& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    };
+    const std::string original = readAll(in);
+    AEGIS_ASSERT(!original.empty());
+    const std::filesystem::path p(in);
+    const std::string alias = (p.parent_path() / "." / p.filename()).string();
+    for (const std::string& out : {in, alias}) {
+        DPIEngine e(DPIEngine::Config{});
+        AEGIS_ASSERT(e.initialize());
+        AEGIS_ASSERT(!e.processFile(in, out));
+        AEGIS_ASSERT(readAll(in) == original);
+        AEGIS_ASSERT_EQ(e.getPipelineStats().buffers_outstanding, uint64_t{0});
+    }
+    removeArtifacts({in});
+}
+
 void testEngineStopDuringIngestion() {
     CorpusOptions opt;
     opt.num_flows = scaled(6000, 800);
@@ -1722,7 +1753,7 @@ int main(int argc, char** argv) {
         {"engine", {testDPIEngineEndToEnd, testEngineCorpusTopologies, testEngineBackpressureLargeCorpus,
                     testEngineInputErrors, testEngineStopDuringIngestion, testEngineRepeatedRunsAndLifecycle,
                     testEngineInitializeRetryAfterRulesFailure, testPcapReadFailureClassification,
-                    testEnginePartialStartupFailureCleanup}},
+                    testEnginePartialStartupFailureCleanup, testEngineRejectsSameInputAndOutput}},
         {"alloc", {testHotPathAllocationFree}},
         {"watchdog_selftest", {testWatchdogSelfTest}}, // opt-in only, never in `order`
     };

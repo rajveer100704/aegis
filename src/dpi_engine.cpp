@@ -3,6 +3,8 @@
 #include <sstream>
 #include <iomanip>
 #include <chrono>
+#include <filesystem>
+#include <system_error>
 
 namespace Aegis {
 
@@ -76,6 +78,15 @@ bool DPIEngine::processFile(const std::string& input_file, const std::string& ou
         if (!pcap_reader_.open(input_file)) {
             std::cerr << "[Reader] Error: Failed to open input file: " << input_file << std::endl;
             reader_status_.store(PcapReader::ReadStatus::NOT_OPEN, std::memory_order_relaxed);
+            return false;
+        }
+
+        // Opening the output truncates it; if it is the input (same path, an
+        // alias or a hard link) that would destroy the capture being read.
+        std::error_code same_ec;
+        if (std::filesystem::equivalent(input_file, output_file, same_ec) && !same_ec) {
+            std::cerr << "Error: input and output refer to the same file: " << input_file << std::endl;
+            pcap_reader_.close();
             return false;
         }
 
