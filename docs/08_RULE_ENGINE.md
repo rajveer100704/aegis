@@ -1,5 +1,15 @@
 # Rule Engine Design: Aegis Packet Engine
 
+> **Implementation status (2026-12).** This page mixes the implemented design
+> with target designs. Implemented: exact IPv4 (hash set) and CIDR (linear
+> scan), destination port, `AppType`, exact domains (sorted vector, binary
+> search, case-sensitive) and `*.suffix` wildcards (linear scan,
+> case-insensitive). Rules are published copy-on-write via
+> `std::atomic_store(shared_ptr)` plus a version counter that workers poll
+> through `RuleReader` (see `05_CONCURRENCY.md` §5). **Not implemented:**
+> IPv6, prefix/suffix tries, SIMD matching, epoch-based reclamation, raw
+> `std::atomic<const RuleTable*>` swapping.
+
 ## 1. Rule Types & Formats
 Aegis matches packets against blocking rules in real-time. The rule engine must evaluate packets in nanoseconds.
 

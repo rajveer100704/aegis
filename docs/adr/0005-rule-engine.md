@@ -22,3 +22,8 @@ We will represent rules using flat arrays (for subnets/CIDR) and reversed tries 
 ## Consequences
 * **Positive:** Worker threads never block on rule evaluations, and rules are updated dynamically in real-time.
 * **Negative:** Slightly higher memory footprint during the reload transition because two tables exist in memory temporarily.
+
+## Implementation Status (2026-12 audit)
+* **Not implemented as written.** The table is a `std::shared_ptr<const RuleTable>` published with `std::atomic_store`. These C++17 free functions are *not* lock-free on libstdc++/MSVC (they use an internal lock pool). There are no tries and no epochs.
+* To keep the per-packet path free of locks, refcount RMWs and allocations, workers use a `RuleReader`: one acquire load of `RuleManager::version()` per packet, with a re-snapshot only after an update. Domain matching is allocation-free (`string_view` binary search plus pre-lowercased wildcard patterns). See `06_MEMORY_ARCHITECTURE.md` §5 for measured before/after numbers.
+* Reclamation: the old table is freed when its last `shared_ptr` holder drops it. That can be a worker thread (a deallocation, at most once per worker per update).

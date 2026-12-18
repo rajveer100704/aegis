@@ -2,7 +2,9 @@
 
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)](#) [![CMake](https://img.shields.io/badge/CMake-3.16%2B-green.svg)](#) [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](#) [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](#) [![Build Status](https://github.com/rajveer100704/aegis/actions/workflows/ci.yml/badge.svg)](https://github.com/rajveer100704/aegis/actions/workflows/ci.yml)
 
-**Aegis** is a low-latency, multi-threaded Deep Packet Inspection (DPI) and packet filtering framework inspired by architectural patterns commonly used in high-performance packet processing systems, trading infrastructure, and network security software.
+**Aegis** is a multi-threaded Deep Packet Inspection (DPI) and packet-filtering engine for **offline PCAP replay**, built to explore low-latency techniques (bounded lock-free queues, pre-allocated buffers, flow-affine sharding). It reads a capture, classifies flows (TLS SNI, HTTP Host, DNS), applies IP/CIDR/port/app/domain rules, and writes the allowed packets to a new PCAP. It is an engineering study, not a production firewall: there is no live capture, no IPv6 and no TCP reassembly.
+
+> Not to be confused with other projects named "Aegis" (for example an order-matching engine). This repository is the packet-processing engine only.
 
 ---
 
@@ -14,12 +16,12 @@ Aegis is a systems engineering project exploring low-latency packet processing t
 
 ## Design Principles
 
-*   **Zero Heap Allocation on the Hot Path**: Pre-allocated contiguous memory pools (`PacketBufferPool`) manage packet memory. All components pass cache-aligned indices and zero-copy packet slices rather than allocating dynamic arrays or buffers.
-*   **Lock-Free Producer/Consumer Queues**: Uses bounded, single-producer single-consumer (`LockFreeSPSCQueue`) structures aligned to 64-byte CPU cache lines (`alignas(64)`) to completely eliminate mutex contention and false sharing.
+*   **No Heap Allocation on the Per-Packet Worker Path**: Packet blocks, queue rings and flow tables are pre-allocated. Parsing, flow tracking, rule matching, queue and pool operations perform zero heap allocations in steady state; this is verified by an allocation-counting test, not just asserted. Start-up, rule updates and reporting do allocate ([details](docs/06_MEMORY_ARCHITECTURE.md#5-hot-path-allocation-guarantees-measured)).
+*   **Lock-Free SPSC Queues**: Bounded single-producer/single-consumer ring buffers with acquire/release publication, cache-line-separated indices and a graceful `close()` that drains in-flight elements. Every queue in the topology has exactly one producer and one consumer thread ([verified map](docs/05_CONCURRENCY.md#1-queue-topology-verified)).
 *   **Zero-Copy Packet Parsing**: Designed `PacketView` containing offsets and nested sub-views directly mapping to raw packet header bytes, avoiding string copying.
-*   **Flow Affinity**: Distributes packets to dedicated worker cores using 5-tuple consistent hashing, ensuring flow affinity and enabling local connection tracking without cross-core locks.
-*   **Deterministic Latency**: All critical path algorithms use bounded structures, avoiding dynamic memory expansion or locks that introduce latency spikes.
-*   **Benchmark-Driven Optimization**: Optimization iterations are verified against microbenchmarks measuring nanosecond-level components.
+*   **Flow Affinity**: A direction-independent 5-tuple hash sends both directions of a connection to the same worker, so each worker owns its flows with no cross-thread locking.
+*   **Ordered, Lossless Shutdown**: Close propagates reader → load balancers → workers → writer; every packet read is either written, counted as dropped, or counted as a parse error, and each buffer is released exactly once (checked after every engine test).
+*   **Reproducible Benchmarks**: Warm-up, repetitions, 95% confidence intervals, TSC-timed per-operation latency and environment metadata, with JSON/CSV output.
 
 ---
 
@@ -47,10 +49,10 @@ Aegis is a systems engineering project exploring low-latency packet processing t
 ```
 
 The pipeline operates as a set of decoupled execution stages connected by ring buffers:
-1. **Ingest / PCAP Reader**: Streams packets directly from the file system or interface into pre-allocated memory pool slots.
-2. **Load Balancer**: Dispatches the memory block index to a dedicated worker core based on a 5-tuple hash of the packet headers.
+1. **Ingest / PCAP Reader**: Reads packets from a PCAP file into pre-allocated pool blocks (the pool's only acquirer).
+2. **Load Balancer**: Dispatches each packet to a worker in its slice using a symmetric 5-tuple hash.
 3. **Worker Cores**: Classify flow protocols (DNS, TLS, HTTP) using zero-copy matching, evaluate access control policies (IP lists, CIDR blocks, wildcard domains), and track flows bidirectionally.
-4. **Polling Writer**: Performs a lock-free round-robin poll of all worker output queues, writing permitted packets to disk and releasing the memory slots back to the pool.
+4. **Polling Writer**: Polls all worker output queues round-robin, writes FORWARD packets, counts DROP packets, and releases every block (the single release point).
 
 ---
 
@@ -85,7 +87,7 @@ build\Release\aegis_benchmark.exe
 ## Engineering Highlights
 
 *   **Preallocated Memory Pools**: Reuses contiguous byte arrays to eliminate `malloc`/`free` overhead.
-*   **RCU Rule Engine**: Employs atomic `std::shared_ptr` swaps to implement lock-free, zero-overhead rule queries on worker threads.
+*   **Copy-on-Write Rules**: Rule updates publish a new immutable table; workers detect it through a version counter (one acquire load per packet) and match with allocation-free `string_view` lookups. The `std::atomic_load/store(shared_ptr)` used for publication is *not* lock-free on common standard libraries, so it is kept off the per-packet path.
 *   **Cache-Friendly Design**: Explicit cache line alignment preventing false sharing between producer and consumer threads.
 *   **Zero-Copy Parsing**: Inline extraction of SNI and DNS hostname metadata from protocol byte slices.
 
@@ -101,7 +103,7 @@ Aegis/
 │   ├── packet_view.h          # Zero-copy packet descriptor
 │   ├── packet_parser.h        # Network header parser
 │   ├── connection_tracker.h   # Flat bidirectional connection map
-│   ├── rule_manager.h         # RCU-based subnet & wildcard rules
+│   ├── rule_manager.h         # Copy-on-write IP/CIDR/port/app/domain rules
 │   ├── load_balancer.h        # Flow-consistent load balancer
 │   ├── fast_path.h            # Worker Core (Packet Processing Worker) declarations
 │   └── dpi_engine.h           # Core orchestration engine
@@ -117,8 +119,11 @@ Aegis/
 │   └── pcap_reader.cpp
 │
 └── tests/                      # Validation & Performance suites
-    ├── aegis_tests.cpp        # Unit and integration test suite
-    └── aegis_benchmark.cpp    # Nanosecond-level microbenchmark suite
+    ├── aegis_tests.cpp        # Unit, concurrency and end-to-end tests (CTest groups)
+    ├── test_support.h         # Synthetic PCAP corpus with expected outcomes
+    ├── alloc_counter.*        # operator new counting for allocation tests
+    ├── aegis_benchmark.cpp    # Benchmark suite (JSON/CSV output)
+    └── bench_env.*            # Timing, statistics, environment capture
 ```
 
 ---
@@ -140,55 +145,56 @@ cmake --build build --config Release
 ### Running the Test Suite
 
 ```bash
-# Executing unit & pipeline integration tests
-# Windows:
-build\Release\aegis_tests.exe
-
-# Linux/macOS:
-./build/aegis_tests
+ctest --test-dir build -C Release --output-on-failure
+# or a single group: build/aegis_tests queue|pool|parser|tracker|rules|dispatch|worker|engine|alloc
 ```
-> [!NOTE]
-> Aegis validation and safety assurances include:
-> * **ASan / UBSan**: Validated using Clang/GCC Debug builds.
-> * **TSan**: Validated on Linux with Clang or GCC.
-> * **MSVC Release**: Clean Release compilation.
 
-### Running the Performance Benchmark
+The suite has 30 test functions in 9 CTest groups (plus a benchmark smoke test). They cover queue close/drain semantics and a 10-million-item concurrent transfer, pool misuse detection, end-to-end runs over a synthetic corpus whose per-packet outcome is known (6 LB×worker topologies, checked for no loss, no duplicates and no unexpected packets), backpressure beyond queue capacity, missing/corrupt/truncated input, `stop()` during ingestion, repeated runs, and zero allocations on the hot path.
+
+### Sanitizer builds
 
 ```bash
-# Executing nano-second level performance benchmarks
-# Windows:
-build\Release\aegis_benchmark.exe
+cmake -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DAEGIS_SANITIZER=asan-ubsan && cmake --build build-asan -j2
+cmake -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DAEGIS_SANITIZER=tsan       && cmake --build build-tsan -j1
+ctest --test-dir build-asan --output-on-failure
+setarch x86_64 -R ctest --test-dir build-tsan --output-on-failure   # TSan on kernels with high mmap ASLR entropy
+```
 
-# Linux/macOS:
-./build/aegis_benchmark
+Validated on Linux (WSL2 Ubuntu 22.04, GCC 11.4): Release, ASan+UBSan and TSan builds each pass all CTest entries with no sanitizer reports. On Windows, MinGW GCC 15.2 Release passes. The MSVC configuration runs in CI only and has not been validated locally.
+
+### Running the Benchmark Suite
+
+```bash
+build/aegis_benchmark                                   # defaults: 5 warm-up + 10 measured repetitions
+build/aegis_benchmark --json results.json --csv results.csv --pin 2,4
+build/aegis_benchmark --quick                           # smoke run, not for reporting
+build/aegis_benchmark --help
 ```
 
 ---
 
 ## Benchmark Results & Methodology
 
-### Representative Component-Level Microbenchmark Results
+Full methodology, environment and raw data: [docs/09_BENCHMARK.md](docs/09_BENCHMARK.md) and [`docs/benchmarks/results/`](docs/benchmarks/results/). The numbers below are microbenchmarks of individual components on one laptop. They are **not** end-to-end packet latency and **not** line-rate network throughput.
 
-#### Hardware Environment
-* **CPU**: AMD Ryzen 5 7530U (6C/12T)
-* **RAM**: 8 GB DDR4
-* **OS**: Windows 11 Home (x64)
-* **Compiler**: MSVC 2022
-* **Standard**: C++17
-* **Build**: Release (/O2)
+**Current (2026-12-18, commit `b9aaf41`)**: AMD Ryzen 5 7530U, Windows 11 (build 26100), MinGW-w64 GCC 15.2.0, `-O3 -march=native`, no CPU pinning. 5 warm-up + 10 measured repetitions; median with 95% CI of the mean.
 
-| Component | Operation | Throughput | Average Latency |
-| :--- | :--- | :--- | :--- |
-| **Lock-Free SPSC Queue** | Push/Pop | **16.03 million** ops/sec | **57.79 ns** |
-| **Packet Buffer Pool** | Acquire/Release | **90.27 million** cycles/sec | **11.08 ns** |
-| **Zero-Copy Parser** | Header Decoding | **13.37 million** packets/sec | **74.80 ns** / packet |
+| Benchmark | Median | 95% CI (mean) |
+| :--- | ---: | :--- |
+| SPSC throughput, 8-byte items, 2 threads | 89.1 M items/s | 71.9 – 98.1 M |
+| SPSC throughput, 128-byte `PacketView`, 2 threads | 16.5 M items/s | 14.6 – 19.4 M |
+| SPSC push, successful op only, contended (p50 / p99) | 60 / 210 ns | timer overhead ≈ 40 ns included |
+| SPSC push+pop, single thread | 2.7 ns/op | 2.62 – 2.75 |
+| Pool acquire+release | 14.4 ns | 13.0 – 15.2 |
+| Parser, TLS ClientHello | 48.4 ns/packet | 46.6 – 50.7 |
+| Rule check (`RuleReader`), CIDR hit | 23.1 ns | 23.0 – 23.4 |
+| Rule check, allowed 47-char domain (1000 exact + 50 wildcard rules) | 365 ns | 336 – 400 |
+| PCAP read+parse, single thread (file in OS cache) | 1.73 M packets/s | 1.65 – 2.12 M |
+| Offline replay pipeline, 1 LB × 2 workers (5 threads), 53,884 packets | 336 k packets/s | 252 – 793 k (very noisy) |
 
-### Methodology
-*   **Measurement Harness**: Custom benchmarking loop (`tests/aegis_benchmark.cpp`) using `std::chrono::high_resolution_clock`.
-*   **Iterations**: 10 million operations for the SPSC queue, 5 million cycles for the Packet Buffer pool, and 2 million packets for the parser.
-*   **Optimization Options**: Built with full compiler optimization flags (`/O2` on MSVC, equivalent to `-O3 -march=native` on GCC/Clang) and warning levels elevated to `/W4 /WX`.
-*   **Latency Characterization**: Queue operations sample 10,000 requests dynamically to output percentile distributions (p50, p95, p99).
+The pipeline figure includes file read and write and spin-waiting threads on a 12-thread laptop. Its run-to-run spread is large, so it should not be used to compare small changes.
+
+**Historical (v1.0 README, MSVC 2022, earlier harness)**: SPSC 16.03 M ops/s, pool 11.08 ns, parser 74.80 ns. These figures came from single runs with no repetitions or confidence intervals, and the old "latency" included time spent waiting on the queue. They are not directly comparable with the table above.
 
 ---
 
@@ -207,6 +213,9 @@ For advanced systems design summaries, refer to the following documents:
 *   [DPI & Networking Tutorial](docs/00_TUTORIAL.md) - Fundamental concepts & packet journeys
 *   [Architecture Design](docs/03_ARCHITECTURE.md) - Pipeline & synchronization details
 *   [Memory Architecture](docs/06_MEMORY_ARCHITECTURE.md) - Buffer preallocation details
+*   [Concurrency Model](docs/05_CONCURRENCY.md) - Queue contract, memory ordering, shutdown protocol
+*   [Benchmark Methodology](docs/09_BENCHMARK.md) - How numbers are produced, and the current results
+*   [2026-12 Audit](docs/AUDIT_2026-12_LIFECYCLE.md) - Defects found in v1.0 and how they were fixed
 *   [Optimization Log](docs/15_OPTIMIZATION_LOG.md) - Log of optimization phases
 *   [Complexity Analysis](docs/16_COMPLEXITY_TABLE.md) - Time/space complexity metrics
 *   [Interview Appendix](docs/12_INTERVIEW_APPENDIX.md) - Systems engineering interview notes
