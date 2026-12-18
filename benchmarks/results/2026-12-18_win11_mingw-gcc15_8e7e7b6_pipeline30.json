@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "environment": {
+    "cpu_model": "AMD Ryzen 5 7530U with Radeon Graphics",
+    "logical_processors": 12,
+    "hardware_concurrency": 12,
+    "os": "Windows 10.0 build 26100",
+    "kernel": "n/a",
+    "arch": "x86_64",
+    "compiler": "gcc 15.2.0 (MinGW-w64)",
+    "cplusplus": "201703",
+    "build_type": "Release",
+    "cxx_flags": "-O3 -DNDEBUG -march=native",
+    "sanitizer": "none",
+    "git_sha": "8e7e7b67483a3a60cfa6842fd304bf4621763218",
+    "git_dirty_at_configure": "false",
+    "timestamp_utc": "2026-12-18T12:06:55Z",
+    "timer_source": "tsc",
+    "timer_ns_per_tick": 0.500953,
+    "tsc_invariant": true,
+    "timer_overhead_ns": 40.0762,
+    "steady_clock_resolution_ns": 100,
+    "affinity": "disabled"
+  },
+  "parameters": {
+    "warmup_repetitions": 5,
+    "measured_repetitions": 30,
+    "scale": 1,
+    "quick": false,
+    "pin_cpus": [-1, -1],
+    "pipeline_load_balancers": 1,
+    "pipeline_workers_per_lb": 2,
+    "pipeline_flows": 4000
+  },
+  "results": [
+    {
+      "name": "pcap_read_parse_only",
+      "unit": "packets/s",
+      "higher_is_better": true,
+      "ok": true,
+      "error": null,
+      "description": "Single thread: PcapReader::readNextPacket + PacketParser::parse over the corpus file (file served from OS page cache after warm-up). Baseline for the I/O share of the pipeline.",
+      "warmup_repetitions": 5,
+      "successful_repetitions": 30,
+      "values": [2.51856e+06, 2.49907e+06, 2.48358e+06, 2.60023e+06, 2.61793e+06, 2.52557e+06, 2.58471e+06, 2.58346e+06, 2.57797e+06, 2.53133e+06, 2.52482e+06, 2.51252e+06, 2.52973e+06, 2.52988e+06, 2.52255e+06, 2.5142e+06, 2.4923e+06, 2.54045e+06, 2.33783e+06, 2.53088e+06, 2.48806e+06, 2.52915e+06, 2.51911e+06, 2.56762e+06, 2.35316e+06, 2.52558e+06, 2.47203e+06, 2.57418e+06, 2.55005e+06, 2.56923e+06],
+      "summary": {"min": 2.33783e+06, "median": 2.52736e+06, "mean": 2.52352e+06, "stddev": 59815.4, "ci95_low": 2.50119e+06, "ci95_high": 2.54586e+06},
+      "pooled_op_percentiles_ns": null,
+      "extra": {},
+      "notes": {}
+    },
+    {
+      "name": "pipeline_end_to_end",
+      "unit": "packets/s",
+      "higher_is_better": true,
+      "ok": true,
+      "error": null,
+      "description": "DPIEngine::processFile(): reader -> 1 LB -> 2 workers -> writer, rules installed, output PCAP written. Includes thread start/join and file I/O. Offline PCAP replay on a shared machine; not representative of NIC/exchange traffic.",
+      "warmup_repetitions": 5,
+      "successful_repetitions": 30,
+      "values": [10300.1, 18689.6, 52007.1, 181125, 350060, 18025.9, 116850, 1.05745e+06, 436201, 993576, 514262, 30789.2, 209629, 1.01096e+06, 283490, 16804.7, 301036, 389344, 33650.2, 1.16478e+06, 37884.4, 1.09983e+06, 191106, 218809, 342869, 70224.2, 27355.8, 58814.9, 919739, 50169.6],
+      "summary": {"min": 10300.1, "median": 200367, "mean": 340194, "stddev": 384119, "ci95_low": 196778, "ci95_high": 483611},
+      "pooled_op_percentiles_ns": null,
+      "extra": {"packets": 53884, "bytes": 9998372, "flows": 4000, "forwarded": 45605, "dropped": 7862, "parse_errors": 417, "load_balancers": 1, "workers": 2, "pipeline_threads": 5},
+      "notes": {"affinity": "pipeline threads are not pinned"}
+    }
+  ]
+}

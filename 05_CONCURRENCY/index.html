@@ -1,0 +1,2422 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="High-Performance Zero-Copy Packet Processing Framework in Modern C++17">
+      
+      
+        <meta name="author" content="rajveer100704">
+      
+      
+        <link rel="canonical" href="https://rajveer100704.github.io/aegis/05_CONCURRENCY/">
+      
+      
+        <link rel="prev" href="../03_ARCHITECTURE/">
+      
+      
+        <link rel="next" href="../06_MEMORY_ARCHITECTURE/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Concurrency Model - Aegis Packet Framework</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#concurrency-lock-free-design-aegis-packet-engine" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Aegis Packet Framework" class="md-header__button md-logo" aria-label="Aegis Packet Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Aegis Packet Framework
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Concurrency Model
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/rajveer100704/aegis" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    rajveer100704/aegis
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../index.md#getting-started" class="md-tabs__link">
+          
+  
+  
+  Getting Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../01_PRD/" class="md-tabs__link">
+          
+  
+  
+  Requirements
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../03_ARCHITECTURE/" class="md-tabs__link">
+          
+  
+  
+  Architecture Design
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../04_PERFORMANCE/" class="md-tabs__link">
+          
+  
+  
+  Performance & Optimization
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../adr/0001-ring-buffer/" class="md-tabs__link">
+          
+  
+  
+  Architecture Decision Records (ADR)
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../10_CODING_STANDARDS/" class="md-tabs__link">
+          
+  
+  
+  Developer Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../12_INTERVIEW_APPENDIX/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Interview Notes
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../ROADMAP/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Future Roadmap
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Aegis Packet Framework" class="md-nav__button md-logo" aria-label="Aegis Packet Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Aegis Packet Framework
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/rajveer100704/aegis" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    rajveer100704/aegis
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../index.md#getting-started" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../WINDOWS_SETUP/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows Setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../00_TUTORIAL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DPI Tutorial
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Requirements
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Requirements
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../01_PRD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product Requirements (PRD)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../02_TRD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Technical Requirements (TRD)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Design
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture Design
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03_ARCHITECTURE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concurrency Model
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concurrency Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-queue-topology-verified" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Queue topology (verified)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-spsc-queue-algorithm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. SPSC queue algorithm
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. SPSC queue algorithm">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#memory-ordering" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory ordering
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#close-and-cancel-semantics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Close and cancel semantics
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-pipeline-shutdown-protocol" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Pipeline shutdown protocol
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Pipeline shutdown protocol">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-backpressure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Backpressure
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-rule-table-concurrency" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Rule-table concurrency
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-thread-affinity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Thread affinity
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-stall-diagnostics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Stall diagnostics
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-known-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Known limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../06_MEMORY_ARCHITECTURE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../07_NETWORKING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Networking Stack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../08_RULE_ENGINE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rule Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../19_DEPENDENCY_GRAPH/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dependency Graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../14_STATE_MACHINES/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    State Machines
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../20_CONFIGURATION_SCHEMA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration Schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../18_ERROR_HANDLING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Error Handling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance & Optimization
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Performance & Optimization
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../04_PERFORMANCE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance Tuning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../09_BENCHMARK/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmark Methodology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../15_OPTIMIZATION_LOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optimization Log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../16_COMPLEXITY_TABLE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Complexity Analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AUDIT_2026-12_LIFECYCLE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026-12 Lifecycle Audit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Decision Records (ADR)
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture Decision Records (ADR)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0001-ring-buffer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0001 Ring Buffer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0002-flow-table/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0002 Flow Table
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0003-memory-pool/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0003 Memory Pool
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0004-thread-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0004 Thread Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0005-rule-engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0005 Rule Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0006-zero-copy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0006 Zero Copy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0007-polling-writer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0007 Polling Writer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developer Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../10_CODING_STANDARDS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coding Standards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../11_TRADEOFFS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering Trade-offs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../13_RISK_ANALYSIS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Risk & Failure Analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../17_DESIGN_CONSTRAINTS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Design Constraints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../21_PLUGIN_API/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugin API Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../12_INTERVIEW_APPENDIX/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interview Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ROADMAP/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Future Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-queue-topology-verified" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Queue topology (verified)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-spsc-queue-algorithm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. SPSC queue algorithm
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. SPSC queue algorithm">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#memory-ordering" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory ordering
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#close-and-cancel-semantics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Close and cancel semantics
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-pipeline-shutdown-protocol" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Pipeline shutdown protocol
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Pipeline shutdown protocol">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-backpressure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Backpressure
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-rule-table-concurrency" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Rule-table concurrency
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-thread-affinity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Thread affinity
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-stall-diagnostics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Stall diagnostics
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-known-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Known limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="concurrency-lock-free-design-aegis-packet-engine">Concurrency &amp; Lock-Free Design: Aegis Packet Engine</h1>
+<p>This page describes what the code in <code>include/lock_free_queue.h</code>,
+<code>src/load_balancer.cpp</code>, <code>src/fast_path.cpp</code> and <code>src/dpi_engine.cpp</code>
+actually does. The 2026-12 audit (<code>AUDIT_2026-12_LIFECYCLE.md</code>) lists what
+changed and why.</p>
+<h2 id="1-queue-topology-verified">1. Queue topology (verified)</h2>
+<p>Every arrow is a separate bounded <code>LockFreeSPSCQueue</code> with exactly one
+producer thread and one consumer thread.</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>reader ──► LB[i].input            (L queues)       producer: reader     consumer: LB i
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>LB[i]  ──► worker[j].input        (W per LB)       producer: LB i       consumer: worker j
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>                                                   j ∈ [i·W, (i+1)·W)   (disjoint slices)
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>worker[j] ──► writer_queue[j]     (L·W queues)     producer: worker j   consumer: writer
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>writer ──► PacketBufferPool free list              producer: writer     consumer: reader
+</span></code></pre></div>
+<ul>
+<li><code>LBManager</code> gives each load balancer a disjoint slice of workers, so no
+  worker queue has two producers.</li>
+<li>The pool free list is SPSC too: only the writer releases blocks while the
+  pipeline runs. The reader never releases. It keeps blocks that never
+  entered the pipeline (parse failure, EOF, read error) as a single reusable
+  spare, which the engine returns after all threads are joined.</li>
+<li>Dispatch uses <code>flowHash()</code>, which is direction-independent
+  (<code>flowHash(t) == flowHash(t.reverse())</code>). Both directions of a connection
+  therefore reach the same worker, whose private <code>ConnectionTracker</code> owns the
+  flow. The LB index is <code>h % L</code> and the worker index is <code>(h / L) % W</code>, so the
+  two levels use different parts of the hash.</li>
+</ul>
+<p>The queue is <strong>SPSC only</strong>. It is not MPSC or MPMC, and two concurrent
+producers (or consumers) are a data race.</p>
+<h2 id="2-spsc-queue-algorithm">2. SPSC queue algorithm</h2>
+<ul>
+<li>Storage: <code>std::unique_ptr&lt;T[]&gt;</code> of <code>Capacity</code> slots, allocated once in the
+  constructor. <code>Capacity</code> must be a non-zero power of two (<code>static_assert</code>).</li>
+<li>Indices: free-running <code>size_t</code> counters <code>write_idx</code> (producer-owned) and
+  <code>read_idx</code> (consumer-owned). <code>size = write − read</code> and
+  <code>slot = idx &amp; (Capacity − 1)</code>. Both stay correct across unsigned wraparound
+  because <code>Capacity</code> divides 2^64.</li>
+<li>Full: <code>write − read == Capacity</code>. Empty: <code>write == read</code>.</li>
+</ul>
+<h3 id="memory-ordering">Memory ordering</h3>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Operation</th>
+<th>Ordering</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>producer reads its own index</td>
+<td><code>write_idx.load</code></td>
+<td>relaxed</td>
+<td>only this thread writes it</td>
+</tr>
+<tr>
+<td>producer checks space</td>
+<td><code>read_idx.load</code></td>
+<td><strong>acquire</strong></td>
+<td>the consumer finished moving out of the slot before releasing it</td>
+</tr>
+<tr>
+<td>producer publishes</td>
+<td>write slot, then <code>write_idx.store(w+1)</code></td>
+<td><strong>release</strong></td>
+<td>the slot contents happen-before the consumer's acquire</td>
+</tr>
+<tr>
+<td>consumer checks data</td>
+<td><code>write_idx.load</code></td>
+<td><strong>acquire</strong></td>
+<td>pairs with the producer's release; the slot is fully written</td>
+</tr>
+<tr>
+<td>consumer frees the slot</td>
+<td>move out, then <code>read_idx.store(r+1)</code></td>
+<td><strong>release</strong></td>
+<td>pairs with the producer's acquire</td>
+</tr>
+</tbody>
+</table>
+<p>Each side caches the other side's index (<code>cached_read</code> / <code>cached_write</code>, on
+its own cache line) and reloads it only when the queue looks full or empty.
+This avoids a cross-core cache-line transfer on every operation. Layout: the
+ring pointer, the <code>closed</code> flag, producer state and consumer state each sit on
+separate 64-byte lines. <code>tryPush</code> and <code>tryPop</code> are wait-free; there are no CAS
+loops.</p>
+<h3 id="close-and-cancel-semantics">Close and cancel semantics</h3>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>close()</code> / <code>shutdown()</code></td>
+<td><strong>Graceful end of stream.</strong> Idempotent. Further pushes fail. Published elements stay poppable. <strong>Precondition:</strong> happens-after the producer's last push.</td>
+</tr>
+<tr>
+<td><code>cancel()</code></td>
+<td><strong>Abort</strong>, callable from any thread at any time. Wakes blocked producers and consumers. Not a completion signal. Never used by the pipeline.</td>
+</tr>
+<tr>
+<td><code>tryPush</code> / <code>push</code></td>
+<td>Returns false if full <strong>or closed/cancelled</strong>. On failure the argument is not consumed (<code>const T&amp;</code> / <code>T&amp;&amp;</code> overloads).</td>
+</tr>
+<tr>
+<td><code>blockingPush</code></td>
+<td>Spins (64 × <code>pause</code>, then <code>yield</code>) until space is available. Returns false if the queue is or becomes closed or cancelled; the caller still owns the element.</td>
+</tr>
+<tr>
+<td><code>tryPop</code> / <code>pop</code></td>
+<td>Returns false if empty.</td>
+</tr>
+<tr>
+<td><code>blockingPop</code></td>
+<td>Returns true with an element, or false once the queue is closed/cancelled <strong>and</strong> found empty.</td>
+</tr>
+<tr>
+<td><code>drained()</code></td>
+<td>Consumer side: closed and empty. Final after <code>close()</code>; only a snapshot after <code>cancel()</code>.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Why <code>close()</code> needs a precondition.</strong> Consider this interleaving:</p>
+<ol>
+<li>The producer passes its "closed?" check.</li>
+<li>The producer is preempted before writing the slot.</li>
+<li>Another thread calls <code>close()</code>.</li>
+<li>The consumer sees <code>closed</code>, finds the queue empty, and returns false.</li>
+<li>The producer resumes and publishes. Its push returns <strong>true</strong>, but nobody will pop the element.</li>
+</ol>
+<p>No memory ordering prevents this; it is allowed even if every operation is <code>seq_cst</code>, because the producer simply has not stored yet. The only fixes are a per-push handshake (a full fence on every push) or a contract. Aegis uses the contract: <code>close()</code> is called by the producer thread itself, or by a thread that has joined (or otherwise synchronised with) the producer. Then every push happens-before the release store of <code>closed</code>, the consumer's acquire load of <code>closed</code> makes all of them visible, and one final <code>tryPop</code> separates "drained" from "residual". Under the contract, <code>blockingPop()</code> returning false is final.</p>
+<p><strong><code>cancel()</code></strong> keeps the "wake a blocked thread" ability without the completion promise. A push racing with <code>cancel()</code> either fails (the caller keeps the element) or succeeds. A successful one may land after the consumer has already returned false. Nothing is destroyed or duplicated: after joining both threads, the owner reclaims leftovers with <code>pop()</code>. The <code>cancel()</code> stress test (<code>aegis_tests queue</code>) observes this race in practice: 25 elements reclaimed over 300 rounds in one Windows run. That is why third-thread <code>close()</code> cannot be the completion signal.</p>
+<p><strong>Enforcement.</strong> With <code>-DAEGIS_QUEUE_CONTRACT_CHECKS=ON</code>, which sanitizer builds force on, the queue keeps one extra atomic word. Every push brackets itself with two read-modify-writes on it: one sets an in-flight bit before the closed-check, the other clears the bit after publication. <code>close()</code> performs one read-modify-write that sets a closing bit <em>before</em> it stores <code>closed</code>. Read-modify-writes on one object are totally ordered, so for every push exactly one case holds:</p>
+<ul>
+<li><code>close()</code> came first: the push sees the closing bit and fails.</li>
+<li><code>close()</code> came during the push: it sees the in-flight bit and reports a contract violation (by default, print and abort).</li>
+<li><code>close()</code> came after the push: it synchronises with the clearing operation, so the element is visible to any consumer that sees <code>closed</code>.</li>
+</ul>
+<p>An overlap therefore cannot go unreported. An earlier version used a separate in-flight flag that <code>close()</code> loaded after storing <code>closed</code>. That was incomplete: the producer could publish and clear its flag between those two steps, stranding an element without a report. The PR #1 review reported this, and a property test now catches it (below). The check does not prove that a non-overlapping <code>close()</code> was properly ordered (for example, called from a thread with no synchronisation at all); that remains the caller's obligation. Release builds keep the fence-free fast path. A deterministic test forces a <code>close()</code> inside a push (via an element whose assignment operator calls <code>close()</code>) and checks that it is reported, while <code>cancel()</code> and compliant <code>close()</code> calls are not. A property test races <code>close()</code> from a third thread against a push and a consumer for 20,000 rounds (3,000 under sanitizers), and asserts that every stranded element was reported. It failed in 3 of 3 runs against the earlier flag-based check.</p>
+<p><strong>Where the pipeline calls <code>close()</code>:</strong> each call is made by the queue's sole producer after its last push, or after joining it. Specifically:</p>
+<ul>
+<li>the reader closes LB inputs at the end of its loop;</li>
+<li><code>waitForCompletion()</code> closes LB inputs again after joining the reader (or after the externally feeding caller has finished);</li>
+<li>each LB closes its worker queues once its own input has drained;</li>
+<li>each worker closes its writer queue once its own input has drained;</li>
+<li><code>PacketWorker::stop()</code> / <code>LoadBalancer::stop()</code> close their own input and carry the same documented precondition: the upstream producer must already be stopped.</li>
+</ul>
+<p>C++17 has no <code>std::atomic::wait</code>, so blocking operations spin with a bounded
+<code>pause</code> → <code>yield</code> backoff. The backoff only affects CPU usage; termination is
+decided by the close flag, never by a timeout or sleep.</p>
+<h2 id="3-pipeline-shutdown-protocol">3. Pipeline shutdown protocol</h2>
+<p>Close propagates downstream. Each stage closes the queues it is the sole
+producer of, once its own input is closed and drained:</p>
+<ol>
+<li><strong>Reader</strong> stops at EOF, on a read error, or when <code>requestStop()</code>/<code>stop()</code>
+   is called, then closes every LB input queue.</li>
+<li><strong>Each LB</strong> keeps forwarding until its input is closed and drained, then
+   closes its worker queues.</li>
+<li><strong>Each worker</strong> processes every queued packet (FORWARD and DROP alike),
+   pushes it to its writer queue (waiting for space if necessary), then
+   closes the writer queue.</li>
+<li><strong>Writer</strong> keeps polling until <em>every</em> writer queue is closed and drained.
+   It cannot exit while any worker can still produce.</li>
+<li><code>waitForCompletion()</code> joins in the same order (reader, LBs, workers,
+   writer). It then reclaims and counts any residual packets (expected 0;
+   asserted by the tests), returns the reader's spare block, and flushes and
+   closes the output file.</li>
+</ol>
+<p><code>processFile()</code> returns true only if all of the following hold:</p>
+<ul>
+<li>the reader reached EOF;</li>
+<li>nothing was rejected at any stage (<code>reader_rejected</code>, <code>stage_rejected</code>);</li>
+<li>there were no write errors and no residual packets;</li>
+<li>every pool block is back (<code>buffers_outstanding == 0</code>);</li>
+<li>no invalid release occurred.</li>
+</ul>
+<p>A packet whose push is refused cannot be released (only the writer releases),
+so a leak caused by a contract breach shows up in these counters and can never
+be reported as success.</p>
+<p>No step relies on sleeping or on observing all queues empty at one instant.
+Because nothing upstream is closed before its producer has finished, no
+<code>blockingPush</code> can fail inside the pipeline (<code>reader_rejected</code>,
+<code>packets_rejected</code> and <code>output_rejected</code> are expected to stay 0).</p>
+<p>Deadlock freedom: every blocking producer waits on a consumer that keeps
+consuming until its input is closed, and inputs are only closed by producers
+that have finished. The writer never blocks on a queue. The reader waits for
+pool blocks only while the writer is releasing them, and it re-checks the
+stop flag while waiting.</p>
+<h3 id="lifecycle">Lifecycle</h3>
+<ul>
+<li><code>PacketWorker</code> / <code>LoadBalancer</code>: <code>start()</code> once (a second call is a no-op).
+  <code>stop()</code> closes the input queue and joins; it is idempotent. <code>join()</code> only
+  waits. Stop upstream stages before downstream ones (<code>LBManager::stopAll()</code>
+  before <code>WorkerManager::stopAll()</code>).</li>
+<li><code>DPIEngine</code>: single-use. <code>initialize()</code> → <code>processFile()</code> (or <code>start()</code> +
+  external feeding + <code>waitForCompletion()</code>). <code>stop()</code>, <code>requestStop()</code> and
+  <code>waitForCompletion()</code> are thread-safe and idempotent (a lifecycle mutex
+  serialises the join sequence). A second <code>processFile()</code> returns false.</li>
+</ul>
+<h2 id="4-backpressure">4. Backpressure</h2>
+<p>All queues are bounded. Full queues make the producer wait: the reader waits
+on LB queues, LBs on worker queues and workers on writer queues. An exhausted
+pool makes the reader wait for the writer. Nothing is dropped because a queue
+is full. This is offline-replay semantics; a live-capture mode would need an
+explicit drop policy and counters (not implemented).</p>
+<h2 id="5-rule-table-concurrency">5. Rule-table concurrency</h2>
+<p><code>RuleManager</code> is copy-on-write: writers copy the table under <code>write_mutex_</code>,
+publish it with <code>std::atomic_store(shared_ptr)</code>, and then increment
+<code>version_</code> (release). Workers do not call <code>std::atomic_load(shared_ptr)</code> per
+packet; libstdc++ and MSVC implement it with an internal lock. Each worker
+owns a <code>RuleReader</code> that does one acquire load of <code>version_</code> per check and
+re-snapshots only when the version changes. Rule changes are therefore
+visible to a worker at its next packet after the update; connections already
+marked DROP stay blocked (sticky).</p>
+<h2 id="6-thread-affinity">6. Thread affinity</h2>
+<p>The engine does not pin its threads. The benchmark can pin its producer,
+consumer and single-threaded runs (<code>--pin A,B</code>) using
+<code>pthread_setaffinity_np</code> on Linux or <code>SetThreadAffinityMask</code> on Windows. A
+failure is reported and the run continues unpinned.</p>
+<h2 id="7-stall-diagnostics">7. Stall diagnostics</h2>
+<p><code>aegis_tests</code> has an opt-in watchdog (<code>AEGIS_TEST_WATCHDOG_SEC</code>, set to 300 s
+for every CTest group, below the 900 s CTest timeout). If no test or engine run
+completes within that time, it prints the current test and two
+<code>DPIEngine::diagnosticSnapshot()</code> dumps 10 s apart: per-stage queue depth,
+closed flags, thread-running flags, counters, pool occupancy, and on Linux
+process RSS/swap and system memory. If the two snapshots differ, the pipeline
+is slow and the watchdog keeps waiting. It aborts with "no forward progress"
+only if an engine is running and its state is identical in both snapshots.
+With no running engine (the test thread is generating or verifying data), it
+only reports. The snapshot reads only atomics and takes no lock.</p>
+<h2 id="8-known-limitations">8. Known limitations</h2>
+<ul>
+<li>Blocking operations busy-spin/yield: each pipeline thread consumes CPU while
+  idle. With more pipeline threads than cores (e.g. 1 LB × 2 workers = 5
+  threads on 4 vCPUs) throughput becomes scheduler-dependent and noisy.</li>
+<li>The writer polls <code>L·W</code> queues round-robin (batch of 64 per queue), so global
+  output order differs from input order. Per-flow order (both directions) is
+  preserved and tested.</li>
+<li><code>PacketView</code> is ~128 bytes and is copied through three queues per packet.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "search.suggest", "search.highlight", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

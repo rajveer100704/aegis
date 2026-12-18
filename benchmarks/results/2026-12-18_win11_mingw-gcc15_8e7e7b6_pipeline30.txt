@@ -1,0 +1,33 @@
+=================================================================
+ AEGIS BENCHMARK SUITE
+=================================================================
+ cpu            : AMD Ryzen 5 7530U with Radeon Graphics
+ logical cpus   : 12 (hardware_concurrency 12)
+ os / kernel    : Windows 10.0 build 26100 / n/a
+ arch           : x86_64
+ compiler       : gcc 15.2.0 (MinGW-w64), __cplusplus 201703
+ build          : Release [-O3 -DNDEBUG -march=native] sanitizer=none
+ commit         : 8e7e7b67483a3a60cfa6842fd304bf4621763218 (tracked files dirty at build: false)
+ timestamp      : 2026-12-18T12:06:55Z
+ timer          : tsc (0.501 ns/tick, invariant TSC: yes, read-pair overhead 40.08 ns, steady_clock step 100 ns)
+ affinity       : disabled
+ repetitions    : 5 warm-up + 30 measured
+=================================================================
+
+pcap_read_parse_only  [packets/s, higher is better]
+  Single thread: PcapReader::readNextPacket + PacketParser::parse over the corpus file (file served from OS page cache after warm-up). Baseline for the I/O share of the pipeline.
+  reps=30  min=2.338e+06  median=2.527e+06  mean=2.524e+06  stddev=5.982e+04  95% CI(mean)=[2.501e+06, 2.546e+06]
+
+pipeline_end_to_end  [packets/s, higher is better]
+  DPIEngine::processFile(): reader -> 1 LB -> 2 workers -> writer, rules installed, output PCAP written. Includes thread start/join and file I/O. Offline PCAP replay on a shared machine; not representative of NIC/exchange traffic.
+  reps=30  min=1.03e+04  median=2.004e+05  mean=3.402e+05  stddev=3.841e+05  95% CI(mean)=[1.968e+05, 4.836e+05]
+  packets=5.388e+04
+  bytes=9.998e+06
+  flows=4000
+  forwarded=4.56e+04
+  dropped=7862
+  parse_errors=417
+  load_balancers=1
+  workers=2
+  pipeline_threads=5
+  affinity: pipeline threads are not pinned

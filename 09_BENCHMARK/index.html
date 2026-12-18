@@ -1,0 +1,2672 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="High-Performance Zero-Copy Packet Processing Framework in Modern C++17">
+      
+      
+        <meta name="author" content="rajveer100704">
+      
+      
+        <link rel="canonical" href="https://rajveer100704.github.io/aegis/09_BENCHMARK/">
+      
+      
+        <link rel="prev" href="../04_PERFORMANCE/">
+      
+      
+        <link rel="next" href="../15_OPTIMIZATION_LOG/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Benchmark Methodology - Aegis Packet Framework</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#benchmark-methodology-results-aegis-packet-engine" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Aegis Packet Framework" class="md-header__button md-logo" aria-label="Aegis Packet Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Aegis Packet Framework
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Benchmark Methodology
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/rajveer100704/aegis" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    rajveer100704/aegis
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../index.md#getting-started" class="md-tabs__link">
+          
+  
+  
+  Getting Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../01_PRD/" class="md-tabs__link">
+          
+  
+  
+  Requirements
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../03_ARCHITECTURE/" class="md-tabs__link">
+          
+  
+  
+  Architecture Design
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../04_PERFORMANCE/" class="md-tabs__link">
+          
+  
+  
+  Performance & Optimization
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../adr/0001-ring-buffer/" class="md-tabs__link">
+          
+  
+  
+  Architecture Decision Records (ADR)
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../10_CODING_STANDARDS/" class="md-tabs__link">
+          
+  
+  
+  Developer Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../12_INTERVIEW_APPENDIX/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Interview Notes
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../ROADMAP/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Future Roadmap
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Aegis Packet Framework" class="md-nav__button md-logo" aria-label="Aegis Packet Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Aegis Packet Framework
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/rajveer100704/aegis" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    rajveer100704/aegis
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../index.md#getting-started" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../WINDOWS_SETUP/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows Setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../00_TUTORIAL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DPI Tutorial
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Requirements
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Requirements
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../01_PRD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product Requirements (PRD)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../02_TRD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Technical Requirements (TRD)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Design
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture Design
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03_ARCHITECTURE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../05_CONCURRENCY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concurrency Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../06_MEMORY_ARCHITECTURE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../07_NETWORKING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Networking Stack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../08_RULE_ENGINE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rule Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../19_DEPENDENCY_GRAPH/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dependency Graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../14_STATE_MACHINES/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    State Machines
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../20_CONFIGURATION_SCHEMA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration Schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../18_ERROR_HANDLING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Error Handling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance & Optimization
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Performance & Optimization
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../04_PERFORMANCE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance Tuning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmark Methodology
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmark Methodology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-scope-and-non-goals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Scope and non-goals
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-benchmarks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Benchmarks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-statistics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Statistics
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-results-at-b9aaf41-first-measured-commit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Results at b9aaf41 (first measured commit)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4b-final-commit-8e7e7b6-re-measurement-and-comparison" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4b. Final commit 8e7e7b6: re-measurement and comparison
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-historical-results-v10-not-comparable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Historical results (v1.0, not comparable)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-beforeafter-for-the-2026-12-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Before/after for the 2026-12 changes
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../15_OPTIMIZATION_LOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optimization Log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../16_COMPLEXITY_TABLE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Complexity Analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AUDIT_2026-12_LIFECYCLE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026-12 Lifecycle Audit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Decision Records (ADR)
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture Decision Records (ADR)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0001-ring-buffer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0001 Ring Buffer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0002-flow-table/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0002 Flow Table
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0003-memory-pool/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0003 Memory Pool
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0004-thread-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0004 Thread Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0005-rule-engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0005 Rule Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0006-zero-copy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0006 Zero Copy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0007-polling-writer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 0007 Polling Writer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developer Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../10_CODING_STANDARDS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coding Standards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../11_TRADEOFFS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engineering Trade-offs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../13_RISK_ANALYSIS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Risk & Failure Analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../17_DESIGN_CONSTRAINTS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Design Constraints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../21_PLUGIN_API/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugin API Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../12_INTERVIEW_APPENDIX/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interview Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ROADMAP/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Future Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-scope-and-non-goals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Scope and non-goals
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-benchmarks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Benchmarks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-statistics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Statistics
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-results-at-b9aaf41-first-measured-commit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Results at b9aaf41 (first measured commit)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4b-final-commit-8e7e7b6-re-measurement-and-comparison" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4b. Final commit 8e7e7b6: re-measurement and comparison
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-historical-results-v10-not-comparable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Historical results (v1.0, not comparable)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-beforeafter-for-the-2026-12-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Before/after for the 2026-12 changes
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="benchmark-methodology-results-aegis-packet-engine">Benchmark Methodology &amp; Results: Aegis Packet Engine</h1>
+<p>This page covers what <code>tests/aegis_benchmark.cpp</code> measures, how, and what it
+does <strong>not</strong> measure. Raw results are in <code>docs/benchmarks/results/</code> as JSON
+(full environment, every repetition, pooled percentiles), CSV, and the console
+log.</p>
+<h2 id="1-scope-and-non-goals">1. Scope and non-goals</h2>
+<ul>
+<li>These are <strong>component microbenchmarks</strong> plus one <strong>offline PCAP replay</strong>
+  pipeline run on a single machine.</li>
+<li>They are <strong>not</strong> end-to-end packet latency, NIC line-rate, or
+  production network throughput. The replay reads from and writes to files,
+  usually from the OS page cache.</li>
+<li>Absolute numbers depend on the CPU, OS scheduler, power state and compiler.
+  Compare runs only within the same environment. CI runs the suite in
+  <code>--quick</code> mode to check that it works and that its output is valid, and
+  enforces <strong>no</strong> throughput thresholds.</li>
+</ul>
+<h2 id="2-benchmarks">2. Benchmarks</h2>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>What is timed</th>
+<th>Unit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>spsc_throughput_u64</code></td>
+<td>10 M <code>uint64_t</code> items through a 64 Ki-slot queue, producer and consumer threads, <code>tryPush</code>/<code>tryPop</code> with spin retry. Order and sum verified.</td>
+<td>items/s</td>
+</tr>
+<tr>
+<td><code>spsc_throughput_packetview</code></td>
+<td>Same with 128-byte <code>PacketView</code> and the pipeline's 8 Ki queue</td>
+<td>items/s</td>
+</tr>
+<tr>
+<td><code>spsc_push_latency_contended</code> / <code>spsc_pop_latency_contended</code></td>
+<td>TSC duration of <strong>successful</strong> operations only, while the other thread runs. Waiting (full/empty retries) is counted separately in <code>extra</code> and is not part of the latency. Includes timer-pair overhead (reported in <code>environment.timer_overhead_ns</code>).</td>
+<td>ns/op</td>
+</tr>
+<tr>
+<td><code>spsc_push_pop_uncontended</code></td>
+<td>push+pop on one thread, batch-timed</td>
+<td>ns/op</td>
+</tr>
+<tr>
+<td><code>pool_acquire_release_cycle</code> / <code>pool_batch_acquire_release</code></td>
+<td><code>acquireBlock</code> + <code>releaseBlock</code>, single-thread and batches of 256</td>
+<td>ns/cycle</td>
+</tr>
+<tr>
+<td><code>parser_{tcp_syn,tls_client_hello,http_get,dns_query}</code></td>
+<td><code>PacketParser::parse</code> on a resident frame</td>
+<td>ns/packet</td>
+</tr>
+<tr>
+<td><code>rules_reader_check_*</code></td>
+<td><code>RuleReader::check</code> (worker path), with 1000 exact domains, 50 wildcards, 200 IPs, 20 CIDRs and 1 port. Reports <code>heap_allocations_per_lookup</code>.</td>
+<td>ns/lookup</td>
+</tr>
+<tr>
+<td><code>rules_shouldBlock_*</code></td>
+<td><code>RuleManager::shouldBlock</code> (diagnostic path that builds a detail string), for contrast</td>
+<td>ns/lookup</td>
+</tr>
+<tr>
+<td><code>pcap_read_parse_only</code></td>
+<td><code>PcapReader</code> + parser, one thread, reading a generated capture</td>
+<td>packets/s</td>
+</tr>
+<tr>
+<td><code>pipeline_end_to_end</code></td>
+<td><code>DPIEngine::processFile</code> on a generated corpus with known per-packet outcomes, including thread start and join and output writing. The forwarded/dropped/parse-error counts are checked against the oracle and the output file is verified; a mismatch fails the run.</td>
+<td>packets/s</td>
+</tr>
+</tbody>
+</table>
+<p><code>--quick</code> reduces sizes for a smoke run. <code>--only a,b</code> filters by substring.
+<code>--lbs</code> / <code>--workers</code> / <code>--flows</code> set the pipeline topology and corpus size.</p>
+<h2 id="3-statistics">3. Statistics</h2>
+<ul>
+<li><strong>Warm-up:</strong> 5 repetitions (default) that are run and discarded.</li>
+<li><strong>Measured:</strong> 10 repetitions (default). For each benchmark the report gives
+  min, max, median, mean and sample standard deviation over repetitions, and
+  a <strong>95% confidence interval of the mean</strong> using Student's t
+  (n−1 degrees of freedom).</li>
+<li><strong>Per-operation percentiles</strong> (latency benchmarks only): p50/p95/p99/p99.9
+  over the pooled samples of all measured repetitions (nearest-rank).</li>
+<li><strong>Timer:</strong> invariant TSC (checked via CPUID), calibrated against
+  <code>steady_clock</code> over 200 ms, with <code>steady_clock</code> as fallback. Timer
+  overhead and clock granularity are measured and reported.</li>
+<li><strong>Correctness:</strong> every benchmark checks its own result (ordering, sums,
+  oracle counts). The process exits 1 if any check fails, and no numbers from
+  a failed benchmark are reported as valid.</li>
+<li><strong>Affinity:</strong> optional <code>--pin A,B</code> (<code>pthread_setaffinity_np</code> /
+  <code>SetThreadAffinityMask</code>). A pinning failure is reported in the metadata and
+  the run continues unpinned. The pipeline benchmark is never pinned. Before
+  it runs, the main thread's original affinity is restored, because on Linux
+  the engine's threads would otherwise inherit the single-CPU mask. If its
+  threads would still start with fewer CPUs than the original mask, the
+  result is marked failed.</li>
+<li><strong>Environment metadata</strong> (JSON): CPU model, logical CPUs, OS, kernel,
+  compiler, flags, build type, git SHA and dirty flag (refreshed at every build;
+  the JSON key is <code>git_dirty_at_configure</code> for schema compatibility), timer
+  source and calibration, measured timer overhead and steady_clock resolution, affinity, UTC timestamp. (The command line is not recorded; it is given with each published result.)</li>
+</ul>
+<h2 id="4-results-at-b9aaf41-first-measured-commit">4. Results at <code>b9aaf41</code> (first measured commit)</h2>
+<p><strong>Run:</strong> 2026-12-18, commit <code>b9aaf41</code> (clean tree), AMD Ryzen 5 7530U
+(6C/12T), Windows 11 build 26100, MinGW-w64 GCC 15.2.0, Release
+<code>-O3 -DNDEBUG -march=native</code>, invariant TSC (0.501 ns/tick, timer-pair
+overhead ≈ 40 ns), no pinning, laptop on AC power with normal background
+load. 5 warm-up + 10 measured repetitions. Command:</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>aegis_benchmark --warmup 5 --reps 10 --flows 4000 --json … --csv …
+</span></code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Benchmark</th>
+<th style="text-align: right;">Median</th>
+<th style="text-align: right;">Mean ± sd</th>
+<th>95% CI of mean</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>spsc_throughput_u64</td>
+<td style="text-align: right;">89.1 M items/s</td>
+<td style="text-align: right;">85.0 ± 18.3 M</td>
+<td>71.9 – 98.1 M</td>
+</tr>
+<tr>
+<td>spsc_throughput_packetview</td>
+<td style="text-align: right;">16.5 M items/s</td>
+<td style="text-align: right;">17.0 ± 3.4 M</td>
+<td>14.6 – 19.4 M</td>
+</tr>
+<tr>
+<td>spsc_push_latency_contended (per-rep median)</td>
+<td style="text-align: right;">60.1 ns</td>
+<td style="text-align: right;">66.1 ± 9.7</td>
+<td>59.2 – 73.0</td>
+</tr>
+<tr>
+<td>spsc_pop_latency_contended (per-rep median)</td>
+<td style="text-align: right;">60.1 ns</td>
+<td style="text-align: right;">60.1 ± 12.5</td>
+<td>51.2 – 69.1</td>
+</tr>
+<tr>
+<td>spsc_push_pop_uncontended</td>
+<td style="text-align: right;">2.71 ns/op</td>
+<td style="text-align: right;">2.68 ± 0.09</td>
+<td>2.62 – 2.75</td>
+</tr>
+<tr>
+<td>pool_acquire_release_cycle</td>
+<td style="text-align: right;">14.4 ns</td>
+<td style="text-align: right;">14.1 ± 1.5</td>
+<td>13.0 – 15.2</td>
+</tr>
+<tr>
+<td>pool_batch_acquire_release</td>
+<td style="text-align: right;">26.0 ns</td>
+<td style="text-align: right;">25.6 ± 3.5</td>
+<td>23.1 – 28.1</td>
+</tr>
+<tr>
+<td>parser_tcp_syn</td>
+<td style="text-align: right;">43.9 ns</td>
+<td style="text-align: right;">46.7 ± 5.4</td>
+<td>42.8 – 50.5</td>
+</tr>
+<tr>
+<td>parser_tls_client_hello</td>
+<td style="text-align: right;">48.4 ns</td>
+<td style="text-align: right;">48.6 ± 2.9</td>
+<td>46.6 – 50.7</td>
+</tr>
+<tr>
+<td>parser_http_get</td>
+<td style="text-align: right;">47.0 ns</td>
+<td style="text-align: right;">46.5 ± 4.7</td>
+<td>43.2 – 49.9</td>
+</tr>
+<tr>
+<td>parser_dns_query</td>
+<td style="text-align: right;">50.3 ns</td>
+<td style="text-align: right;">50.6 ± 2.3</td>
+<td>49.0 – 52.3</td>
+</tr>
+<tr>
+<td>rules_reader_check_block_exact_ip</td>
+<td style="text-align: right;">22.4 ns</td>
+<td style="text-align: right;">22.5 ± 0.8</td>
+<td>21.9 – 23.0</td>
+</tr>
+<tr>
+<td>rules_reader_check_block_cidr</td>
+<td style="text-align: right;">23.1 ns</td>
+<td style="text-align: right;">23.2 ± 0.3</td>
+<td>23.0 – 23.4</td>
+</tr>
+<tr>
+<td>rules_reader_check_block_exact_domain</td>
+<td style="text-align: right;">171 ns</td>
+<td style="text-align: right;">161 ± 31</td>
+<td>138 – 183</td>
+</tr>
+<tr>
+<td>rules_reader_check_allow_long_domain</td>
+<td style="text-align: right;">365 ns</td>
+<td style="text-align: right;">368 ± 45</td>
+<td>336 – 400</td>
+</tr>
+<tr>
+<td>rules_reader_check_block_wildcard_domain</td>
+<td style="text-align: right;">664 ns</td>
+<td style="text-align: right;">659 ± 42</td>
+<td>628 – 689</td>
+</tr>
+<tr>
+<td>rules_shouldBlock_block_exact_ip (diagnostic)</td>
+<td style="text-align: right;">351 ns</td>
+<td style="text-align: right;">365 ± 24</td>
+<td>348 – 383</td>
+</tr>
+<tr>
+<td>pcap_read_parse_only</td>
+<td style="text-align: right;">1.73 M packets/s</td>
+<td style="text-align: right;">1.88 ± 0.33 M</td>
+<td>1.65 – 2.12 M</td>
+</tr>
+<tr>
+<td>pipeline_end_to_end, 1 LB × 2 workers, 53,884 packets</td>
+<td style="text-align: right;">336 k packets/s</td>
+<td style="text-align: right;">522 ± 378 k</td>
+<td>252 – 793 k</td>
+</tr>
+</tbody>
+</table>
+<p>Contended latency, pooled percentiles over all measured samples: push
+p50 60 ns / p99 210 ns / p99.9 561 ns; pop p50 60 ns / p99 170 ns /
+p99.9 200 ns. These include the ≈ 40 ns timer-pair overhead, and the
+resolution is one TSC read pair, so treat them as upper bounds on the
+operation cost.</p>
+<p>All <code>rules_reader_check_*</code> cases report 0 heap allocations per lookup.
+Wildcard cost is dominated by the linear scan over 50 patterns; the
+blocked-wildcard case matches the last pattern.</p>
+<p><strong>Interpretation and caveats</strong></p>
+<ul>
+<li>The pipeline result is <strong>highly variable</strong> (the CI spans 3×). It runs
+  5 spinning threads plus file I/O on a 12-thread laptop with no pinning, and
+  each repetition takes only ~0.1–0.2 s. Use it as a smoke-level number, not
+  to compare small changes.</li>
+<li>SPSC throughput depends strongly on whether the two threads share a
+  physical core. Without pinning, that is decided by the scheduler, which
+  explains the 18 M standard deviation.</li>
+</ul>
+<h2 id="4b-final-commit-8e7e7b6-re-measurement-and-comparison">4b. Final commit <code>8e7e7b6</code>: re-measurement and comparison</h2>
+<p><strong>Runs.</strong> On 2026-12-18 there were three sessions on the same laptop and
+toolchain as §4: a fresh Release configure at <code>8e7e7b6</code> (clean tree;
+<code>git_sha</code>/<code>git_dirty_at_configure</code> in the JSON confirm it), no pinning, AC
+power, and normal desktop background load (other applications running).
+Total CPU load sampled every 5 s across all three sessions, the benchmark
+included: median 21%, maximum 47%. Commands:</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>aegis_benchmark --warmup 5 --reps 10 --flows 4000 --json …_run1.json --csv …_run1.csv
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>aegis_benchmark --warmup 5 --reps 10 --flows 4000 --json …_run2.json --csv …_run2.csv
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>aegis_benchmark --only pipeline --warmup 5 --reps 30 --flows 4000 --json …_pipeline30.json --csv …_pipeline30.csv
+</span></code></pre></div>
+<p>Files: <code>docs/benchmarks/results/2026-12-18_win11_mingw-gcc15_8e7e7b6_{run1,run2,pipeline30}.{json,csv,txt}</code>.
+All 23 + 23 + 2 results report <code>ok</code>, every <code>RuleReader</code> case reports
+0 heap allocations per lookup, and the pipeline oracle matched in every
+repetition.</p>
+<p><strong>Code under test.</strong> Between <code>b9aaf41</code> and <code>8e7e7b6</code>, the sources of the rule
+manager, packet pool and parser are unchanged. Every queue change is inside
+<code>#if defined(AEGIS_QUEUE_CONTRACT_CHECKS)</code>, which is off in these builds; the
+<code>#else</code> branch is the original code. The engine gained diagnostics and
+stricter success accounting, which only run after the pipeline has finished.
+<strong>The benchmarked Release hot paths are therefore source-identical</strong>, and
+any difference below reflects the measurement environment, not the code.</p>
+<p><strong>Classification rule</strong>, fixed before looking at the numbers. Compare each new
+session's 95% CI of the mean with the <code>b9aaf41</code> CI:</p>
+<ul>
+<li>both overlap → <em>noise</em>;</li>
+<li>both lie entirely on the same side → <em>shift</em>;</li>
+<li>one overlaps and the other does not → <em>inconclusive</em>;</li>
+<li>they lie on opposite sides → <em>sessions disagree</em>.</li>
+</ul>
+<p>Cells are median [95% CI of the mean]; the median can fall outside the CI of
+the mean.</p>
+<table>
+<thead>
+<tr>
+<th>Benchmark</th>
+<th>Unit</th>
+<th><code>b9aaf41</code></th>
+<th><code>8e7e7b6</code> session 1</th>
+<th><code>8e7e7b6</code> session 2</th>
+<th>Verdict</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>spsc_throughput_u64</td>
+<td>items/s</td>
+<td>89.13 M [71.86 M–98.08 M]</td>
+<td>88.85 M [79.52 M–98.93 M]</td>
+<td>100.18 M [92.32 M–113.09 M]</td>
+<td>noise</td>
+</tr>
+<tr>
+<td>spsc_throughput_packetview</td>
+<td>items/s</td>
+<td>16.55 M [14.58 M–19.40 M]</td>
+<td>17.86 M [14.84 M–20.53 M]</td>
+<td>15.39 M [14.08 M–17.72 M]</td>
+<td>noise</td>
+</tr>
+<tr>
+<td>spsc_push_latency_contended</td>
+<td>ns/op</td>
+<td>60.1 [59.2–73.0]</td>
+<td>60.1 [56.5–75.8]</td>
+<td>70.1 [60.6–77.7]</td>
+<td>noise</td>
+</tr>
+<tr>
+<td>spsc_pop_latency_contended</td>
+<td>ns/op</td>
+<td>60.1 [51.2–69.1]</td>
+<td>60.1 [53.8–76.5]</td>
+<td>50.1 [50.4–57.8]</td>
+<td>noise</td>
+</tr>
+<tr>
+<td>spsc_push_pop_uncontended</td>
+<td>ns/op</td>
+<td>2.71 [2.62–2.75]</td>
+<td>1.71 [1.49–2.41]</td>
+<td>2.02 [1.63–2.33]</td>
+<td>shift ↑ (better)</td>
+</tr>
+<tr>
+<td>pool_acquire_release_cycle</td>
+<td>ns/cycle</td>
+<td>14.4 [13.0–15.2]</td>
+<td>10.4 [10.0–13.1]</td>
+<td>14.6 [12.3–20.9]</td>
+<td>noise</td>
+</tr>
+<tr>
+<td>pool_batch_acquire_release</td>
+<td>ns/cycle</td>
+<td>26.0 [23.1–28.1]</td>
+<td>20.9 [19.6–22.2]</td>
+<td>37.3 [32.3–43.8]</td>
+<td>inconclusive (sessions disagree)</td>
+</tr>
+<tr>
+<td>parser_tcp_syn</td>
+<td>ns/packet</td>
+<td>43.9 [42.8–50.5]</td>
+<td>44.2 [41.8–50.3]</td>
+<td>45.8 [43.7–48.6]</td>
+<td>noise</td>
+</tr>
+<tr>
+<td>parser_tls_client_hello</td>
+<td>ns/packet</td>
+<td>48.4 [46.6–50.7]</td>
+<td>44.5 [42.1–50.4]</td>
+<td>47.5 [43.4–49.9]</td>
+<td>noise</td>
+</tr>
+<tr>
+<td>parser_http_get</td>
+<td>ns/packet</td>
+<td>47.0 [43.2–49.9]</td>
+<td>48.4 [45.0–51.5]</td>
+<td>48.3 [45.4–50.2]</td>
+<td>noise</td>
+</tr>
+<tr>
+<td>parser_dns_query</td>
+<td>ns/packet</td>
+<td>50.3 [49.0–52.3]</td>
+<td>52.2 [49.4–54.6]</td>
+<td>49.8 [47.7–52.3]</td>
+<td>noise</td>
+</tr>
+<tr>
+<td>rules_reader_check_allow_long_domain</td>
+<td>ns/lookup</td>
+<td>365 [336–400]</td>
+<td>366 [332–397]</td>
+<td>273 [266–308]</td>
+<td>inconclusive</td>
+</tr>
+<tr>
+<td>rules_shouldBlock_allow_long_domain</td>
+<td>ns/lookup</td>
+<td>371 [344–415]</td>
+<td>410 [363–442]</td>
+<td>298 [285–330]</td>
+<td>inconclusive</td>
+</tr>
+<tr>
+<td>rules_reader_check_block_exact_ip</td>
+<td>ns/lookup</td>
+<td>22.4 [21.9–23.0]</td>
+<td>24.2 [23.1–24.4]</td>
+<td>21.3 [21.1–22.3]</td>
+<td>inconclusive</td>
+</tr>
+<tr>
+<td>rules_shouldBlock_block_exact_ip</td>
+<td>ns/lookup</td>
+<td>351 [348–383]</td>
+<td>533 [461–576]</td>
+<td>364 [353–411]</td>
+<td>inconclusive</td>
+</tr>
+<tr>
+<td>rules_reader_check_block_cidr</td>
+<td>ns/lookup</td>
+<td>23.1 [23.0–23.4]</td>
+<td>26.3 [24.7–31.9]</td>
+<td>25.7 [24.7–29.0]</td>
+<td>shift ↓ (worse)</td>
+</tr>
+<tr>
+<td>rules_shouldBlock_block_cidr</td>
+<td>ns/lookup</td>
+<td>388 [378–430]</td>
+<td>499 [464–536]</td>
+<td>405 [384–432]</td>
+<td>inconclusive</td>
+</tr>
+<tr>
+<td>rules_reader_check_block_exact_domain</td>
+<td>ns/lookup</td>
+<td>171 [138–183]</td>
+<td>186 [170–201]</td>
+<td>141 [130–164]</td>
+<td>noise</td>
+</tr>
+<tr>
+<td>rules_shouldBlock_block_exact_domain</td>
+<td>ns/lookup</td>
+<td>345 [301–364]</td>
+<td>276 [267–303]</td>
+<td>275 [261–300]</td>
+<td>inconclusive</td>
+</tr>
+<tr>
+<td>rules_reader_check_block_wildcard_domain</td>
+<td>ns/lookup</td>
+<td>664 [628–689]</td>
+<td>685 [665–695]</td>
+<td>520 [515–558]</td>
+<td>inconclusive</td>
+</tr>
+<tr>
+<td>rules_shouldBlock_block_wildcard_domain</td>
+<td>ns/lookup</td>
+<td>859 [821–899]</td>
+<td>847 [811–885]</td>
+<td>689 [664–711]</td>
+<td>inconclusive</td>
+</tr>
+<tr>
+<td>pcap_read_parse_only</td>
+<td>packets/s</td>
+<td>1.73 M [1.65 M–2.12 M]</td>
+<td>2.39 M [2.11 M–2.50 M]</td>
+<td>2.27 M [2.10 M–2.42 M]</td>
+<td>noise</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Reading the verdicts.</strong></p>
+<ul>
+<li>No result is an improvement or regression caused by code, because the code
+  is identical.</li>
+<li>The two "shift" verdicts (uncontended SPSC push+pop faster, <code>RuleReader</code> CIDR
+  check about 3 ns slower) are consistent between today's sessions. They
+  differ from the earlier session, so they reflect a change in machine state
+  between sessions (for example clock or boost behaviour, or background load).
+  This shows that the classification rule alone cannot separate environment
+  from code.</li>
+<li>Several cases differ by 15–50% between two back-to-back sessions of the same
+  binary, for example <code>rules_shouldBlock_block_exact_ip</code> at 533 vs 364 ns. On
+  this machine, differences smaller than that should not be interpreted.</li>
+<li>Contended SPSC per-operation percentiles were stable in all three sessions:
+  p50 50–60 ns and p99 150–220 ns for both operations; p99.9 461–561 ns
+  (push) and 170–230 ns (pop). All include the ≈ 40 ns timer overhead and are
+  upper bounds on the operation cost.</li>
+</ul>
+<p><strong>Pipeline (<code>pipeline_end_to_end</code>, 1 LB × 2 workers, 53,884 packets).</strong></p>
+<table>
+<thead>
+<tr>
+<th>Session</th>
+<th>Reps</th>
+<th>Median</th>
+<th>95% CI of mean</th>
+<th>Min – max of repetitions</th>
+<th>CV</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>b9aaf41</code></td>
+<td>10</td>
+<td>336 k/s</td>
+<td>252 k – 793 k</td>
+<td>152 k – 970 k</td>
+<td>0.72</td>
+</tr>
+<tr>
+<td><code>8e7e7b6</code> session 1</td>
+<td>10</td>
+<td>411 k/s</td>
+<td>162 k – 775 k</td>
+<td>43 k – 1.19 M</td>
+<td>0.91</td>
+</tr>
+<tr>
+<td><code>8e7e7b6</code> session 2</td>
+<td>10</td>
+<td>32 k/s</td>
+<td>15 k – 59 k</td>
+<td>7 k – 93 k</td>
+<td>0.83</td>
+</tr>
+<tr>
+<td><code>8e7e7b6</code> pipeline-only</td>
+<td>30</td>
+<td>200 k/s</td>
+<td>197 k – 484 k</td>
+<td>10 k – 1.17 M</td>
+<td>1.13</td>
+</tr>
+</tbody>
+</table>
+<p>Individual repetitions span more than two orders of magnitude, while every
+repetition produced identical, oracle-verified output. With five spin-waiting
+threads (64 × <code>pause</code>, then <code>yield</code>) sharing a desktop CPU with other
+applications, throughput is dominated by how the OS schedules those threads:
+the fastest repetitions reach about 1 M packets/s, while others in the same
+session run 10–100× slower. <strong>The pipeline result is inconclusive.</strong> No throughput claim, improvement or regression is made. A
+meaningful end-to-end figure needs pinned threads on otherwise idle cores
+(<code>--pin</code> covers only the microbenchmarks), more repetitions, and ideally
+blocking waits instead of spinning.</p>
+<h2 id="5-historical-results-v10-not-comparable">5. Historical results (v1.0, not comparable)</h2>
+<p>From the v1.0 README (MSVC 2022, Release <code>/O2</code>, same CPU family, single run,
+no repetitions):</p>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Throughput</th>
+<th>"Average latency"</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SPSC queue</td>
+<td>16.03 M ops/s</td>
+<td>57.79 ns</td>
+</tr>
+<tr>
+<td>Packet pool</td>
+<td>90.27 M cycles/s</td>
+<td>11.08 ns</td>
+</tr>
+<tr>
+<td>Parser</td>
+<td>13.37 M packets/s</td>
+<td>74.80 ns</td>
+</tr>
+</tbody>
+</table>
+<p>Baseline re-run of the <strong>v1.0 harness</strong> at commit <code>9a3540f</code> during the audit
+(MinGW GCC 15.2.0, <code>-O3 -march=native</code>, single run): SPSC 11.53 M ops/s,
+"latency" avg 87.6 ns with p50/p95/p99 of 100/200/200 ns, pool 8.66 ns/cycle,
+parser 38.8 ns/packet.</p>
+<p>The v1.0 harness used <code>high_resolution_clock</code>, which has a 100 ns step on
+this Windows build, and its SPSC "latency" timed whole <code>push</code> calls,
+including retries while the queue was full. These numbers are therefore not
+comparable with section 4 and are kept only for history.</p>
+<h2 id="6-beforeafter-for-the-2026-12-changes">6. Before/after for the 2026-12 changes</h2>
+<ul>
+<li><strong>Rule lookup (allocation removal):</strong> measured A/B on Linux with the v1.0
+  worker path. See <code>06_MEMORY_ARCHITECTURE.md</code> §5; for example, 53 → 0
+  allocations and 8,025 → 284 ns for an allowed long domain with 50 wildcard
+  rules.</li>
+<li><strong>Pipeline throughput:</strong> an A/B of v1.0 against the new pipeline
+  (20,000 flows, 269,449 packets, 1 × 2, 7 repetitions, WSL2) was
+  <strong>inconclusive</strong>: medians of 261 k (v1.0) and 206 k packets/s (new), with
+  run-to-run ranges of 128 k–647 k and 22 k–1.1 M. The v1.0 build also
+  produced wrong output on every repetition (8,952 packets that its rules
+  should have dropped were forwarded). <strong>No throughput improvement or
+  regression is claimed.</strong></li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "search.suggest", "search.highlight", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
