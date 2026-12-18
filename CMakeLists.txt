@@ -70,28 +70,9 @@ if(AEGIS_QUEUE_CONTRACT_CHECKS OR NOT AEGIS_SANITIZER STREQUAL "none")
 endif()
 
 # ----------------------------------------------------------------------------
-# Build metadata for benchmark reports (captured at configure time)
+# Build metadata for benchmark reports (git state refreshed on every build)
 # ----------------------------------------------------------------------------
-set(AEGIS_GIT_SHA "unknown")
-set(AEGIS_GIT_DIRTY "unknown")
 find_package(Git QUIET)
-if(GIT_FOUND)
-    execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse HEAD
-                    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-                    OUTPUT_VARIABLE _sha OUTPUT_STRIP_TRAILING_WHITESPACE
-                    RESULT_VARIABLE _sha_rc ERROR_QUIET)
-    if(_sha_rc EQUAL 0)
-        set(AEGIS_GIT_SHA "${_sha}")
-        execute_process(COMMAND ${GIT_EXECUTABLE} status --porcelain --untracked-files=no
-                        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-                        OUTPUT_VARIABLE _dirty OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-        if(_dirty STREQUAL "")
-            set(AEGIS_GIT_DIRTY "false")
-        else()
-            set(AEGIS_GIT_DIRTY "true")
-        endif()
-    endif()
-endif()
 string(TOUPPER "${CMAKE_BUILD_TYPE}" _bt_upper)
 set(AEGIS_EFFECTIVE_FLAGS "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${_bt_upper}}")
 if(NOT MSVC AND AEGIS_NATIVE AND AEGIS_SANITIZER STREQUAL "none")
@@ -102,7 +83,25 @@ if(NOT AEGIS_SANITIZER STREQUAL "none")
     string(APPEND AEGIS_EFFECTIVE_FLAGS " ${_san_str}")
 endif()
 string(STRIP "${AEGIS_EFFECTIVE_FLAGS}" AEGIS_EFFECTIVE_FLAGS)
-configure_file(${CMAKE_SOURCE_DIR}/tests/build_info.h.in ${CMAKE_BINARY_DIR}/generated/aegis_build_info.h @ONLY)
+set(AEGIS_BUILD_INFO_H ${CMAKE_BINARY_DIR}/generated/aegis_build_info.h)
+set(_aegis_build_info_args
+    -DSRC_DIR=${CMAKE_SOURCE_DIR}
+    -DIN_FILE=${CMAKE_SOURCE_DIR}/tests/build_info.h.in
+    -DOUT_FILE=${AEGIS_BUILD_INFO_H}
+    -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
+    -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+    -DAEGIS_EFFECTIVE_FLAGS=${AEGIS_EFFECTIVE_FLAGS}
+    -DAEGIS_SANITIZER=${AEGIS_SANITIZER}
+    -DCMAKE_CXX_COMPILER_ID=${CMAKE_CXX_COMPILER_ID}
+    -DCMAKE_CXX_COMPILER_VERSION=${CMAKE_CXX_COMPILER_VERSION}
+    -DCMAKE_SYSTEM_PROCESSOR=${CMAKE_SYSTEM_PROCESSOR})
+# Generate once now (so the header exists) and again on every build.
+execute_process(COMMAND ${CMAKE_COMMAND} ${_aegis_build_info_args} -P ${CMAKE_SOURCE_DIR}/cmake/aegis_build_info.cmake)
+add_custom_target(aegis_build_info
+    COMMAND ${CMAKE_COMMAND} ${_aegis_build_info_args} -P ${CMAKE_SOURCE_DIR}/cmake/aegis_build_info.cmake
+    BYPRODUCTS ${AEGIS_BUILD_INFO_H}
+    COMMENT "Refreshing build metadata (git SHA)"
+    VERBATIM)
 
 # ----------------------------------------------------------------------------
 # Core library
@@ -141,6 +140,7 @@ target_link_libraries(aegis_tests PRIVATE aegis_test_support)
 
 add_executable(aegis_benchmark tests/aegis_benchmark.cpp tests/bench_env.cpp)
 target_link_libraries(aegis_benchmark PRIVATE aegis_test_support)
+add_dependencies(aegis_benchmark aegis_build_info)
 
 # Copy sample PCAP file to build directory for test execution
 configure_file(
