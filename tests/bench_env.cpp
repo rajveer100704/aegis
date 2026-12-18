@@ -199,6 +199,76 @@ bool pinCurrentThread(int cpu, std::string& why) {
 #endif
 }
 
+bool saveThreadAffinity(SavedAffinity& out) {
+    out.valid = false;
+#if defined(_WIN32)
+    DWORD_PTR process_mask = 0, system_mask = 0;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &process_mask, &system_mask)) return false;
+    static_assert(sizeof(process_mask) <= sizeof(out.data), "SavedAffinity too small");
+    std::memcpy(out.data, &process_mask, sizeof(process_mask));
+    out.valid = true;
+#elif defined(__linux__)
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    if (pthread_getaffinity_np(pthread_self(), sizeof(set), &set) != 0) return false;
+    static_assert(sizeof(set) <= sizeof(out.data), "SavedAffinity too small");
+    std::memcpy(out.data, &set, sizeof(set));
+    out.valid = true;
+#endif
+    return out.valid;
+}
+
+bool restoreThreadAffinity(const SavedAffinity& saved, std::string& why) {
+    if (!saved.valid) {
+        why = "no saved affinity";
+        return false;
+    }
+#if defined(_WIN32)
+    DWORD_PTR mask = 0;
+    std::memcpy(&mask, saved.data, sizeof(mask));
+    if (SetThreadAffinityMask(GetCurrentThread(), mask) == 0) {
+        why = "SetThreadAffinityMask failed, error " + std::to_string(GetLastError());
+        return false;
+    }
+    return true;
+#elif defined(__linux__)
+    cpu_set_t set;
+    std::memcpy(&set, saved.data, sizeof(set));
+    const int rc = pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
+    if (rc != 0) {
+        why = "pthread_setaffinity_np failed, rc " + std::to_string(rc);
+        return false;
+    }
+    return true;
+#else
+    why = "thread affinity not supported on this platform";
+    return false;
+#endif
+}
+
+int savedAffinityCpuCount(const SavedAffinity& saved) {
+#if defined(__linux__)
+    if (!saved.valid) return -1;
+    cpu_set_t set;
+    std::memcpy(&set, saved.data, sizeof(set));
+    return CPU_COUNT(&set);
+#else
+    (void)saved;
+    return -1;
+#endif
+}
+
+int currentThreadCpuCount() {
+#if defined(__linux__)
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    if (pthread_getaffinity_np(pthread_self(), sizeof(set), &set) != 0) return -1;
+    return CPU_COUNT(&set);
+#else
+    return -1;
+#endif
+}
+
 EnvInfo collectEnv() {
     EnvInfo e;
     calibrateFineTimer();

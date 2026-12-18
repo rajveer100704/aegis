@@ -179,3 +179,12 @@ add_test(NAME aegis.benchmark_pin_failure
                                  --json ${CMAKE_BINARY_DIR}/bench_pin_failure.json)
 set_tests_properties(aegis.benchmark_pin_failure PROPERTIES
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR} TIMEOUT 900 LABELS benchmark)
+# Regression (PR #1 review): with --pin the main thread is pinned for the
+# single-threaded benchmarks; the pipeline benchmark must restore its original
+# affinity first (Linux threads inherit it). The benchmark fails its pipeline
+# result if the engine's threads would start with a narrower CPU set.
+add_test(NAME aegis.benchmark_pipeline_after_pin
+         COMMAND aegis_benchmark --quick --only pipeline --pin 0,0
+                                 --json ${CMAKE_BINARY_DIR}/bench_pipeline_after_pin.json)
+set_tests_properties(aegis.benchmark_pipeline_after_pin PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR} TIMEOUT 900 LABELS benchmark)

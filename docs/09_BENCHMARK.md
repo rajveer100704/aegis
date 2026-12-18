@@ -52,7 +52,11 @@ log.
   a failed benchmark are reported as valid.
 * **Affinity:** optional `--pin A,B` (`pthread_setaffinity_np` /
   `SetThreadAffinityMask`). A pinning failure is reported in the metadata and
-  the run continues unpinned.
+  the run continues unpinned. The pipeline benchmark is never pinned. Before
+  it runs, the main thread's original affinity is restored, because on Linux
+  the engine's threads would otherwise inherit the single-CPU mask. If its
+  threads would still start with fewer CPUs than the original mask, the
+  result is marked failed.
 * **Environment metadata** (JSON): CPU model, logical CPUs, OS, kernel,
   compiler, flags, build type, git SHA and dirty flag (refreshed at every build;
   the JSON key is `git_dirty_at_configure` for schema compatibility), timer

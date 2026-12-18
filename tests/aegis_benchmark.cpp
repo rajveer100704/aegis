@@ -114,6 +114,8 @@ struct PinState {
 
 std::vector<Result> g_results;
 PinState g_pin;
+// Main thread's affinity before --pin, restored before the pipeline benchmark.
+SavedAffinity g_main_affinity;
 
 void pinOrNote(int cpu, const char* role) {
     if (cpu < 0) return;
@@ -560,8 +562,23 @@ void benchPipeline(const Options& o) {
           << " workers -> writer, rules installed, output PCAP written. Includes thread start/join and file I/O. "
              "Offline PCAP replay on a shared machine; not representative of NIC/exchange traffic.";
         r.description = d.str();
+        // The engine's threads inherit this thread's affinity (Linux), so a
+        // --pin of the main thread must not leak into the pipeline.
+        if (o.pin_a >= 0) {
+            std::string why;
+            if (!restoreThreadAffinity(g_main_affinity, why)) {
+                std::cerr << "[affinity] could not restore the main thread's affinity before the pipeline: "
+                          << why << std::endl;
+            }
+        }
+        const int allowed = currentThreadCpuCount(), original = savedAffinityCpuCount(g_main_affinity);
+        if (allowed >= 0 && original >= 0 && allowed != original) {
+            r.ok = false;
+            r.error = "pipeline threads would inherit a restricted CPU affinity (" + std::to_string(allowed) +
+                      " of " + std::to_string(original) + " CPUs)";
+        }
         uint64_t last_fwd = 0, last_drop = 0, last_err = 0;
-        runReps(o, r, [&](bool) {
+        if (r.ok) runReps(o, r, [&](bool) {
             DPIEngine::Config cfg;
             cfg.num_load_balancers = o.lbs;
             cfg.workers_per_lb = o.workers;
@@ -814,6 +831,7 @@ int main(int argc, char** argv) {
     }
 
     const EnvInfo env = collectEnv();
+    saveThreadAffinity(g_main_affinity);
     pinOrNote(o.pin_a, "main");
 
     if (wants(o, "spsc_throughput")) {

@@ -40,6 +40,23 @@ EnvInfo collectEnv();
 // is unsupported or fails; callers continue unpinned.
 bool pinCurrentThread(int cpu, std::string& why);
 
+// CPU affinity of a thread, saved so a pinned thread can be restored before it
+// creates threads: on Linux a new thread inherits its creator's mask. Opaque
+// storage: cpu_set_t on Linux, the process affinity mask on Windows (where
+// new threads take the process mask, not the creator's).
+struct SavedAffinity {
+    bool valid = false;
+    alignas(8) unsigned char data[256] = {};
+};
+// Saves the calling thread's affinity. Returns false if unsupported.
+bool saveThreadAffinity(SavedAffinity& out);
+// Restores a saved affinity on the calling thread.
+bool restoreThreadAffinity(const SavedAffinity& saved, std::string& why);
+// Number of CPUs in a saved affinity / the calling thread's current affinity,
+// or -1 where it cannot be determined (Windows thread affinity is write-only).
+int savedAffinityCpuCount(const SavedAffinity& saved);
+int currentThreadCpuCount();
+
 // ---------------------------------------------------------------- timing
 
 // Monotonic nanoseconds (std::chrono::steady_clock).
