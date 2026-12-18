@@ -1656,6 +1656,37 @@ void testEngineRejectsSameInputAndOutput() {
     removeArtifacts({in});
 }
 
+// Regression (PR #1 review): the benchmark used fixed temp PCAP paths, so
+// concurrent runs truncated and deleted each other's corpus (reproduced:
+// 4 of 5 rounds of two concurrent `--only pipeline` runs failed). It now
+// uses makeUniqueTempDir(); concurrent callers must get distinct, new
+// directories.
+void testUniqueTempDirsUnderConcurrency() {
+    std::cout << "[Test] Unique per-invocation temp directories under concurrency..." << std::endl;
+    constexpr int kThreads = 8, kPerThread = 25;
+    std::vector<std::vector<std::filesystem::path>> made(kThreads);
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t] {
+            for (int i = 0; i < kPerThread; ++i) made[t].push_back(makeUniqueTempDir("uniq_test"));
+        });
+    }
+    for (auto& th : threads) th.join();
+    std::set<std::string> names;
+    for (const auto& v : made) {
+        for (const auto& d : v) {
+            AEGIS_ASSERT(std::filesystem::is_directory(d));
+            AEGIS_ASSERT(std::filesystem::is_empty(d));
+            names.insert(d.string());
+        }
+    }
+    AEGIS_ASSERT_EQ(names.size(), static_cast<size_t>(kThreads * kPerThread));
+    for (const auto& n : names) {
+        std::error_code ec;
+        std::filesystem::remove_all(n, ec);
+    }
+}
+
 void testEngineStopDuringIngestion() {
     CorpusOptions opt;
     opt.num_flows = scaled(6000, 800);
@@ -1766,7 +1797,8 @@ int main(int argc, char** argv) {
         {"engine", {testDPIEngineEndToEnd, testEngineCorpusTopologies, testEngineBackpressureLargeCorpus,
                     testEngineInputErrors, testEngineStopDuringIngestion, testEngineRepeatedRunsAndLifecycle,
                     testEngineInitializeRetryAfterRulesFailure, testPcapReadFailureClassification,
-                    testEnginePartialStartupFailureCleanup, testEngineRejectsSameInputAndOutput}},
+                    testEnginePartialStartupFailureCleanup, testEngineRejectsSameInputAndOutput,
+                    testUniqueTempDirsUnderConcurrency}},
         {"alloc", {testHotPathAllocationFree}},
         {"watchdog_selftest", {testWatchdogSelfTest}}, // opt-in only, never in `order`
     };

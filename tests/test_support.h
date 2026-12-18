@@ -5,10 +5,13 @@
 // benchmark. Everything here runs outside the measured regions.
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <random>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -244,6 +247,24 @@ inline std::string tempPath(const std::string& name) {
     std::error_code ec;
     fs::create_directories(dir, ec);
     return (dir / name).string();
+}
+
+// Creates and returns a new, empty directory under the test-artifact
+// directory, unique to this call: create_directory() succeeds for exactly
+// one caller, so concurrent processes (e.g. `ctest -j`) never share it.
+inline std::filesystem::path makeUniqueTempDir(const std::string& prefix) {
+    namespace fs = std::filesystem;
+    const fs::path base = fs::temp_directory_path() / "aegis_test_artifacts";
+    std::error_code ec;
+    fs::create_directories(base, ec);
+    std::random_device rd;
+    std::mt19937_64 rng((static_cast<uint64_t>(rd()) << 32) ^ rd() ^
+                        static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        const fs::path dir = base / (prefix + "_" + std::to_string(rng()));
+        if (fs::create_directory(dir, ec) && !ec) return dir;
+    }
+    throw std::runtime_error("could not create a unique directory under " + base.string());
 }
 
 // ---------------------------------------------------------------- corpus

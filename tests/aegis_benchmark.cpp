@@ -517,11 +517,23 @@ void benchPipeline(const Options& o) {
         else if (c.expect_drop) ++exp_drop;
         else ++exp_fwd;
     }
-    const std::string in = AegisTest::tempPath("bench_corpus.pcap");
-    const std::string out = AegisTest::tempPath("bench_corpus_out.pcap");
+    // A directory private to this invocation: concurrent runs (ctest -j, or
+    // two benchmarks at once) must not truncate or delete each other's files.
+    std::filesystem::path work_dir;
+    try {
+        work_dir = AegisTest::makeUniqueTempDir("bench");
+    } catch (const std::exception& ex) {
+        Result r; r.name = "pipeline"; r.ok = false; r.error = ex.what();
+        g_results.push_back(std::move(r));
+        return;
+    }
+    const std::string in = (work_dir / "bench_corpus.pcap").string();
+    const std::string out = (work_dir / "bench_corpus_out.pcap").string();
     if (!AegisTest::writePcap(in, AegisTest::corpusRecords(corpus))) {
         Result r; r.name = "pipeline"; r.ok = false; r.error = "could not write corpus to " + in;
         g_results.push_back(std::move(r));
+        std::error_code ec;
+        std::filesystem::remove_all(work_dir, ec);
         return;
     }
 
@@ -614,8 +626,9 @@ void benchPipeline(const Options& o) {
 
     if (!o.keep_output) {
         std::error_code ec;
-        std::filesystem::remove(in, ec);
-        std::filesystem::remove(out, ec);
+        std::filesystem::remove_all(work_dir, ec);
+    } else {
+        std::cerr << "[pipeline] corpus and output kept in " << work_dir.string() << std::endl;
     }
 }
 
