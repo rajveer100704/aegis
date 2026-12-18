@@ -36,6 +36,21 @@ std::string_view trimAscii(std::string_view s) noexcept {
     return s;
 }
 
+// Parses a non-empty run of ASCII digits with value <= max_value. Leading
+// zeros are accepted (as std::stoi did in v1.0); the bound is checked after
+// every digit, so long inputs cannot overflow.
+bool parseBoundedUnsigned(std::string_view digits, uint32_t max_value, uint32_t& out) noexcept {
+    if (digits.empty()) return false;
+    uint32_t value = 0;
+    for (char c : digits) {
+        if (c < '0' || c > '9') return false;
+        value = value * 10 + static_cast<uint32_t>(c - '0');
+        if (value > max_value) return false;
+    }
+    out = value;
+    return true;
+}
+
 } // namespace
 
 RuleManager::RuleManager() : active_rules_(std::make_shared<const RuleTable>()) {}
@@ -107,13 +122,8 @@ void RuleManager::blockSubnet(std::string_view subnet_cidr) {
     std::string_view ip_part = trimAscii(subnet_cidr.substr(0, slash));
     std::string_view mask_part = trimAscii(subnet_cidr.substr(slash + 1));
 
-    if (mask_part.empty() || mask_part.size() > 2) return;
-    int bits = 0;
-    for (char c : mask_part) {
-        if (c < '0' || c > '9') return;
-        bits = bits * 10 + (c - '0');
-    }
-    if (bits > 32) return;
+    uint32_t bits = 0;
+    if (!parseBoundedUnsigned(mask_part, 32, bits)) return;
 
     uint32_t ip = parseIP(ip_part);
     uint32_t mask = (bits == 0) ? 0 : (0xFFFFFFFFu << (32 - bits));
@@ -388,14 +398,8 @@ bool RuleManager::loadRules(const std::string& filename) {
             blockDomain(line);
         } else if (current_section == "[BLOCKED_PORTS]") {
             // Reject malformed ports instead of throwing out of loadRules().
-            const std::string_view digits = trimAscii(line);
             uint32_t port = 0;
-            bool ok = !digits.empty() && digits.size() <= 5;
-            for (char c : digits) {
-                if (c < '0' || c > '9') { ok = false; break; }
-                port = port * 10 + static_cast<uint32_t>(c - '0');
-            }
-            if (ok && port <= 0xFFFF) {
+            if (parseBoundedUnsigned(trimAscii(line), 0xFFFF, port)) {
                 blockPort(static_cast<uint16_t>(port));
             }
         }

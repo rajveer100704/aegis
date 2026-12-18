@@ -821,7 +821,7 @@ void testConnectionTrackerBasic() {
 // ============================================================================
 
 // Regression (PR #1 review): v1.0 parsed ports and CIDR prefix lengths with
-// std::stoi, which accepts surrounding whitespace; the stricter parser must
+// std::stoi, which accepts surrounding whitespace and leading zeros; the stricter parser must
 // keep accepting padded lines instead of silently dropping the rule, while
 // still rejecting non-numeric content.
 void testRulesWhitespacePaddedPortAndCidr() {
@@ -839,7 +839,14 @@ void testRulesWhitespacePaddedPortAndCidr() {
           << "[BLOCKED_IPS]\n"
           << "10.0.0.0/ 8\n"        // space after the slash
           << " 172.16.0.0/12 \n"    // padded on both sides
-          << "192.168.0.0/1x\n";    // still rejected
+          << "192.168.0.0/1x\n"     // still rejected
+          << "[BLOCKED_PORTS]\n"
+          << "000053\n"             // zero-padded: std::stoi in v1.0 gave 53
+          << "0000000000000000000080\n"
+          << "0065536\n"            // still rejected: out of range
+          << "[BLOCKED_IPS]\n"
+          << "100.64.0.0/010\n"     // zero-padded prefix length = /10
+          << "192.0.2.0/0033\n";    // still rejected: /33
     }
     RuleManager rm;
     AEGIS_ASSERT(rm.loadRules(path));
@@ -848,11 +855,17 @@ void testRulesWhitespacePaddedPortAndCidr() {
     AEGIS_ASSERT(rm.isPortBlocked(22));
     AEGIS_ASSERT(!rm.isPortBlocked(99));
     AEGIS_ASSERT(!rm.isPortBlocked(70000 & 0xFFFF));
-    AEGIS_ASSERT_EQ(rm.getStats().blocked_ports, size_t{3});
+    AEGIS_ASSERT(rm.isPortBlocked(53));
+    AEGIS_ASSERT(rm.isPortBlocked(80));
+    AEGIS_ASSERT(!rm.isPortBlocked(0));
+    AEGIS_ASSERT_EQ(rm.getStats().blocked_ports, size_t{5});
     AEGIS_ASSERT(rm.isIPBlocked(0x0A010203));   // 10.1.2.3
     AEGIS_ASSERT(rm.isIPBlocked(0xAC1F0001));   // 172.31.0.1
     AEGIS_ASSERT(!rm.isIPBlocked(0xC0A80001));  // 192.168.0.1: malformed rule dropped
-    AEGIS_ASSERT_EQ(rm.getStats().blocked_ips, size_t{2});
+    AEGIS_ASSERT(rm.isIPBlocked(0x64400001));   // 100.64.0.1 via /010
+    AEGIS_ASSERT(!rm.isIPBlocked(0x64800001));  // 100.128.0.1 outside /10
+    AEGIS_ASSERT(!rm.isIPBlocked(0xC0000201));  // 192.0.2.1: /0033 rejected
+    AEGIS_ASSERT_EQ(rm.getStats().blocked_ips, size_t{3});
     removeArtifacts({path});
 }
 
