@@ -1372,6 +1372,36 @@ void testEngineInputErrors() {
                      tempPath("oversized.pcap")});
 }
 
+// Regression (PR #1 review): a failed initialize() (missing rules file) must
+// leave the engine retryable; before the fix the retry appended a second set
+// of writer queues and WorkerManager threw std::invalid_argument.
+void testEngineInitializeRetryAfterRulesFailure() {
+    std::cout << "[Test] Engine initialize() retry after rules-file failure..." << std::endl;
+    const std::string rules = tempPath("retry_rules.txt");
+    std::filesystem::remove(rules);
+    DPIEngine::Config cfg;
+    cfg.num_load_balancers = 2;
+    cfg.workers_per_lb = 2;
+    cfg.rules_file = rules;
+    DPIEngine e(cfg);
+    AEGIS_ASSERT(!e.initialize());           // rules file missing
+    AEGIS_ASSERT(!e.initialize());           // retry with the file still missing
+    { std::ofstream f(rules); f << "[BLOCKED_DOMAINS]\n*.blocked.example\n"; }
+    AEGIS_ASSERT(e.initialize());            // fixed file: must now succeed
+    AEGIS_ASSERT_EQ(e.getRuleManager().getStats().blocked_domains, size_t{1});
+
+    CorpusOptions opt;
+    opt.num_flows = 60;
+    auto corpus = generateCorpus(opt);
+    const std::string in = tempPath("retry_in.pcap"), out = tempPath("retry_out.pcap");
+    AEGIS_ASSERT(writePcap(in, corpusRecords(corpus)));
+    AEGIS_ASSERT(e.processFile(in, out));
+    const auto s = e.getPipelineStats();
+    AEGIS_ASSERT_EQ(s.packets_read, static_cast<uint64_t>(corpus.size()));
+    AEGIS_ASSERT_EQ(s.buffers_outstanding, uint64_t{0});
+    removeArtifacts({rules, in, out});
+}
+
 void testEngineStopDuringIngestion() {
     CorpusOptions opt;
     opt.num_flows = scaled(6000, 800);
@@ -1480,7 +1510,8 @@ int main(int argc, char** argv) {
         {"dispatch", {testDispatchSymmetryAndSpread}},
         {"worker", {testPipelineBasic, testStageDrainsQueuedInputOnStop, testWorkerDoesNotAbandonWhenOutputFull}},
         {"engine", {testDPIEngineEndToEnd, testEngineCorpusTopologies, testEngineBackpressureLargeCorpus,
-                    testEngineInputErrors, testEngineStopDuringIngestion, testEngineRepeatedRunsAndLifecycle}},
+                    testEngineInputErrors, testEngineStopDuringIngestion, testEngineRepeatedRunsAndLifecycle,
+                    testEngineInitializeRetryAfterRulesFailure}},
         {"alloc", {testHotPathAllocationFree}},
         {"watchdog_selftest", {testWatchdogSelfTest}}, // opt-in only, never in `order`
     };

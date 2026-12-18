@@ -25,6 +25,15 @@ bool DPIEngine::initialize() {
     }
     const int num_workers = config_.num_load_balancers * config_.workers_per_lb;
 
+    // Load rules before creating any pipeline object, so a failure leaves the
+    // engine untouched in State::CREATED and initialize() can be retried.
+    if (!config_.rules_file.empty()) {
+        if (!rule_manager_->loadRules(config_.rules_file)) {
+            std::cerr << "Error: Could not load rules file: " << config_.rules_file << std::endl;
+            return false;
+        }
+    }
+
     // One private SPSC queue per worker towards the writer.
     worker_to_writer_queues_.reserve(num_workers);
     raw_writer_queues_.reserve(num_workers);
@@ -46,13 +55,6 @@ bool DPIEngine::initialize() {
 
     // Output stream buffer allocated once, outside the packet path.
     output_buffer_.resize(1 << 20);
-
-    if (!config_.rules_file.empty()) {
-        if (!rule_manager_->loadRules(config_.rules_file)) {
-            std::cerr << "Error: Could not load rules file: " << config_.rules_file << std::endl;
-            return false;
-        }
-    }
 
     state_ = State::INITIALIZED;
     return true;
