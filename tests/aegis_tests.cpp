@@ -52,6 +52,22 @@
 using namespace Aegis;
 using namespace AegisTest;
 
+// Portable environment lookup: MSVC deprecates std::getenv (C4996, an error
+// under /WX), so use _dupenv_s there instead of suppressing the warning.
+static std::string readEnv(const char* name) {
+#if defined(_MSC_VER)
+    char* buf = nullptr;
+    size_t len = 0;
+    if (_dupenv_s(&buf, &len, name) != 0 || buf == nullptr) return std::string();
+    std::string value(buf);
+    std::free(buf);
+    return value;
+#else
+    const char* value = std::getenv(name);
+    return value ? std::string(value) : std::string();
+#endif
+}
+
 // ============================================================================
 // Stall watchdog (diagnostics only; never alters test outcomes unless the
 // process makes no forward progress). Enabled by AEGIS_TEST_WATCHDOG_SEC.
@@ -1432,7 +1448,7 @@ void testEngineRepeatedRunsAndLifecycle() {
 // two identical snapshots, "no forward progress", abort (non-zero exit).
 void testWatchdogSelfTest() {
     std::cout << "[Test] Watchdog self-test: pipeline started, inputs never closed..." << std::endl;
-    if (!std::getenv("AEGIS_TEST_WATCHDOG_SEC")) {
+    if (readEnv("AEGIS_TEST_WATCHDOG_SEC").empty()) {
         std::cout << "  AEGIS_TEST_WATCHDOG_SEC not set; nothing to test" << std::endl;
         return;
     }
@@ -1476,8 +1492,9 @@ int main(int argc, char** argv) {
     if (selected.empty()) selected = order;
 
     std::thread watchdog;
-    if (const char* w = std::getenv("AEGIS_TEST_WATCHDOG_SEC")) {
-        const int sec = std::atoi(w);
+    const std::string watchdog_env = readEnv("AEGIS_TEST_WATCHDOG_SEC");
+    if (!watchdog_env.empty()) {
+        const int sec = std::atoi(watchdog_env.c_str());
         if (sec > 0) watchdog = std::thread(Watchdog::run, sec);
     }
 
