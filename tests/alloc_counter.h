@@ -26,6 +26,11 @@ struct AllocCounter {
     // Disable counting on the calling thread; returns allocations observed
     // since begin().
     static uint64_t end() noexcept;
+
+    // Failure injection (tests only): the n-th subsequent throwing operator
+    // new on the calling thread throws std::bad_alloc; 0 disarms. Other
+    // threads are unaffected. No-op when available() is false.
+    static void failNthAllocation(uint64_t n) noexcept;
 };
 
 // RAII helper.

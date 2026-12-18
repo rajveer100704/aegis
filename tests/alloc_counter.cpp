@@ -15,6 +15,7 @@ namespace {
 // operator new cannot recurse into operator new.
 thread_local bool t_counting = false;
 thread_local uint64_t t_count = 0;
+thread_local uint64_t t_fail_countdown = 0; // 0 = no injected failure armed
 
 inline void note() noexcept {
     if (t_counting) {
@@ -27,7 +28,12 @@ void* allocOrNull(std::size_t size) noexcept {
     return std::malloc(size == 0 ? 1 : size);
 }
 
+bool injectedFailure() noexcept {
+    return t_fail_countdown != 0 && --t_fail_countdown == 0;
+}
+
 void* allocOrThrow(std::size_t size) {
+    if (injectedFailure()) throw std::bad_alloc();
     void* p = allocOrNull(size);
     if (!p) throw std::bad_alloc();
     return p;
@@ -46,6 +52,7 @@ void* alignedAllocOrNull(std::size_t size, std::size_t align) noexcept {
 }
 
 void* alignedAllocOrThrow(std::size_t size, std::size_t align) {
+    if (injectedFailure()) throw std::bad_alloc();
     void* p = alignedAllocOrNull(size, align);
     if (!p) throw std::bad_alloc();
     return p;
@@ -109,6 +116,8 @@ uint64_t AllocCounter::end() noexcept {
     return t_count;
 }
 
+void AllocCounter::failNthAllocation(uint64_t n) noexcept { t_fail_countdown = n; }
+
 } // namespace AegisTest
 
 #else // counting disabled
@@ -118,6 +127,7 @@ namespace AegisTest {
 bool AllocCounter::available() noexcept { return false; }
 void AllocCounter::begin() noexcept {}
 uint64_t AllocCounter::end() noexcept { return 0; }
+void AllocCounter::failNthAllocation(uint64_t) noexcept {}
 
 } // namespace AegisTest
 

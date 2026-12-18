@@ -210,6 +210,8 @@ private:
 
     void startLocked();
     void waitForCompletionLocked();
+    // Undoes a start-up interrupted by an exception (thread creation failed).
+    void abortStartLocked() noexcept;
 
     void handleOutput(const PacketView& view) noexcept;
     bool writeOutputHeader(const PcapGlobalHeader& header);

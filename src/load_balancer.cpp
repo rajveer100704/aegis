@@ -29,7 +29,12 @@ void LoadBalancer::start() {
     if (started_) return; // single-use lifecycle
     started_ = true;
     running_.store(true, std::memory_order_release);
-    thread_ = std::thread(&LoadBalancer::run, this);
+    try {
+        thread_ = std::thread(&LoadBalancer::run, this);
+    } catch (...) {
+        running_.store(false, std::memory_order_release); // never ran
+        throw;
+    }
 }
 
 void LoadBalancer::stop() {

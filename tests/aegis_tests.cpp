@@ -1550,6 +1550,68 @@ void testPcapReadFailureClassification() {
     }
 }
 
+// Regression (PR #1 review): if creating a pipeline thread throws part-way
+// through start-up, stages that never started never close their downstream
+// queues; the engine's destructor then blocked forever joining the stages
+// that did start. Thread creation is made to fail by injecting std::bad_alloc
+// into the n-th allocation of the test thread (std::thread allocates its
+// state), for every n until processFile() completes normally.
+void testEnginePartialStartupFailureCleanup() {
+    if (!AllocCounter::available()) {
+        std::cout << "[Test] Engine partial start-up failure: skipped (operator new not replaced in this build)"
+                  << std::endl;
+        return;
+    }
+    std::cout << "[Test] Engine cleanup after thread-creation failure at every start-up step..." << std::endl;
+    CorpusOptions opt;
+    opt.num_flows = 40;
+    auto corpus = generateCorpus(opt);
+    const std::string in = tempPath("startup_fail_in.pcap"), out = tempPath("startup_fail_out.pcap");
+    AEGIS_ASSERT(writePcap(in, corpusRecords(corpus)));
+    DPIEngine::Config cfg;
+    cfg.num_load_balancers = 2;
+    cfg.workers_per_lb = 2;  // 1 writer + 4 workers + 2 LBs + reader
+    int injected_failures = 0;
+    bool completed = false;
+    for (uint64_t n = 1; n <= 500 && !completed; ++n) {
+        auto engine = std::make_unique<DPIEngine>(cfg);
+        AEGIS_ASSERT(engine->initialize());
+        bool threw = false, ok = false;
+        AllocCounter::failNthAllocation(n);
+        try {
+            ok = engine->processFile(in, out);
+        } catch (const std::bad_alloc&) {
+            threw = true;
+        }
+        AllocCounter::failNthAllocation(0);
+        if (threw) {
+            const auto s = engine->getPipelineStats();
+            AEGIS_ASSERT_EQ(s.buffers_outstanding, uint64_t{0});
+            AEGIS_ASSERT_EQ(s.packets_read, uint64_t{0});
+            ++injected_failures;
+        } else {
+            AEGIS_ASSERT(ok);   // failure point beyond processFile's allocations
+            completed = true;
+        }
+        // Destroy with a deadline: before the fix this blocked forever.
+        std::atomic<bool> destroyed{false};
+        std::thread destroyer([&] { engine.reset(); destroyed.store(true); });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (!destroyed.load() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        if (!destroyed.load()) {
+            std::cerr << "Engine destruction hung after an injected failure at allocation #" << n << std::endl;
+            std::abort();
+        }
+        destroyer.join();
+    }
+    AEGIS_ASSERT(completed);
+    AEGIS_ASSERT(injected_failures > 0);
+    std::cout << "  injected start-up failures: " << injected_failures << ", all cleaned up" << std::endl;
+    removeArtifacts({in, out});
+}
+
 void testEngineStopDuringIngestion() {
     CorpusOptions opt;
     opt.num_flows = scaled(6000, 800);
@@ -1659,7 +1721,8 @@ int main(int argc, char** argv) {
         {"worker", {testPipelineBasic, testStageDrainsQueuedInputOnStop, testWorkerDoesNotAbandonWhenOutputFull}},
         {"engine", {testDPIEngineEndToEnd, testEngineCorpusTopologies, testEngineBackpressureLargeCorpus,
                     testEngineInputErrors, testEngineStopDuringIngestion, testEngineRepeatedRunsAndLifecycle,
-                    testEngineInitializeRetryAfterRulesFailure, testPcapReadFailureClassification}},
+                    testEngineInitializeRetryAfterRulesFailure, testPcapReadFailureClassification,
+                    testEnginePartialStartupFailureCleanup}},
         {"alloc", {testHotPathAllocationFree}},
         {"watchdog_selftest", {testWatchdogSelfTest}}, // opt-in only, never in `order`
     };

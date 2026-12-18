@@ -82,3 +82,11 @@ The writer has no downstream queue. It exits when every worker queue is
 `drained()` (closed by its worker and empty). There is no shutdown flag, no
 CPU pinning and no periodic flow sweep in the current implementation.
 
+**Failed start-up.** If creating a stage thread throws (for example
+`std::system_error` from `std::thread`), the stages that were never created
+would never close their downstream queues, and the started stages would wait
+forever. `DPIEngine` therefore cancels every pipeline queue, joins the
+started stages through the normal shutdown path, moves to FINISHED and
+rethrows. A failure to create the reader thread in `processFile()` takes the
+normal shutdown path, because nothing has been pushed yet.
+

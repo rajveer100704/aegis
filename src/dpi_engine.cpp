@@ -96,7 +96,14 @@ bool DPIEngine::processFile(const std::string& input_file, const std::string& ou
         startLocked();
         // Thread creation gives the reader a happens-before view of
         // pcap_reader_ and the reset counters.
-        reader_thread_ = std::thread(&DPIEngine::readerThreadFunc, this);
+        try {
+            reader_thread_ = std::thread(&DPIEngine::readerThreadFunc, this);
+        } catch (...) {
+            // No reader, so nothing was ever pushed: the normal shutdown
+            // closes the LB inputs and drains the (empty) pipeline.
+            waitForCompletionLocked();
+            throw;
+        }
     }
 
     waitForCompletion();
@@ -125,9 +132,26 @@ void DPIEngine::startLocked() {
 
     // Consumers are started before producers; any order would be correct
     // because the queues buffer, but this avoids an initial backlog.
-    output_thread_ = std::thread(&DPIEngine::outputThreadFunc, this);
-    worker_manager_->startAll();
-    lb_manager_->startAll();
+    try {
+        output_thread_ = std::thread(&DPIEngine::outputThreadFunc, this);
+        worker_manager_->startAll();
+        lb_manager_->startAll();
+    } catch (...) {
+        abortStartLocked();
+        throw;
+    }
+}
+
+void DPIEngine::abortStartLocked() noexcept {
+    // A stage whose thread was never created never closes its downstream
+    // queues, so the normal close cascade would leave the stages that did
+    // start blocked forever. Cancel every queue (cancel() is the third-thread
+    // abort; no packet exists yet because neither the reader nor an external
+    // producer has run), then join through the normal shutdown path.
+    for (int i = 0; i < lb_manager_->getNumLBs(); ++i) lb_manager_->getLB(i).getInputQueue().cancel();
+    for (int i = 0; i < worker_manager_->getNumWorkers(); ++i) worker_manager_->getWorkerQueue(i).cancel();
+    for (auto* q : raw_writer_queues_) q->cancel();
+    waitForCompletionLocked();
 }
 
 void DPIEngine::requestStop() noexcept {
