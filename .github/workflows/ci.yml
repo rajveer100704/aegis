@@ -38,24 +38,78 @@ jobs:
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
-        run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
+        # -march=native is disabled in CI: runners vary and results are not
+        # compared across machines.
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DAEGIS_NATIVE=OFF
 
       - name: Configure CMake (Windows)
         if: matrix.os == 'windows-latest'
-        run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build Targets
-        run: |
-          cmake --build build --config Release
+        run: cmake --build build --config Release --parallel 2
 
-      - name: Run Tests (Windows)
-        if: matrix.os == 'windows-latest'
-        run: |
-          build\Release\aegis_tests.exe
+      # Unit/integration tests plus a benchmark smoke run. The smoke run checks
+      # that the benchmark executes, its internal correctness checks pass and
+      # it emits JSON/CSV. No hardware-dependent throughput thresholds.
+      - name: Run Tests
+        run: ctest --test-dir build -C Release --output-on-failure
 
-      - name: Run Tests (Linux)
-        if: matrix.os == 'ubuntu-latest'
+      - name: Validate benchmark JSON/CSV
+        shell: bash
         run: |
-          ./build/aegis_tests
+          PY=$(command -v python3 || command -v python)
+          "$PY" - <<'EOF'
+          import csv, json, sys
+          d = json.load(open("build/bench_smoke.json"))
+          assert d["schema_version"] == 1
+          for k in ("cpu_model", "compiler", "build_type", "git_sha", "timestamp_utc"):
+              assert k in d["environment"], k
+          assert d["results"], "no results"
+          bad = [r["name"] for r in d["results"] if not r["ok"]]
+          assert not bad, bad
+          for r in d["results"]:
+              assert isinstance(r["successful_repetitions"], int) and r["successful_repetitions"] >= 1
+              assert all(isinstance(v, (int, float)) for v in r["values"])
+          rows = list(csv.DictReader(open("build/bench_smoke.csv")))
+          assert len(rows) == len(d["results"])
+          print("benchmark output OK:", len(rows), "results")
+          EOF
+
+  sanitizers:
+    name: ubuntu (${{ matrix.sanitizer }}, ${{ matrix.cxx }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sanitizer: asan-ubsan
+            cc: gcc
+            cxx: g++
+          - sanitizer: tsan
+            cc: clang
+            cxx: clang++
+    steps:
+      - uses: actions/checkout@v4
+
+      # Newer runner kernels use more mmap randomisation bits than older TSan
+      # runtimes support ("unexpected memory mapping").
+      - name: Reduce ASLR entropy for TSan
+        if: matrix.sanitizer == 'tsan'
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Configure
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DAEGIS_SANITIZER=${{ matrix.sanitizer }}
+
+      - name: Build
+        run: cmake --build build --parallel 2
+
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: ctest --test-dir build --output-on-failure

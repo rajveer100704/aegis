@@ -52,6 +52,23 @@ struct FiveTupleHash {
     }
 };
 
+// Direction-independent flow hash used for pipeline dispatch.
+// flowHash(t) == flowHash(t.reverse()), so both directions of a connection
+// are routed to the same load balancer and the same worker (whose
+// ConnectionTracker owns that flow). The final avalanche step (splitmix64
+// finaliser) decorrelates the low bits so that successive modulo reductions
+// (LB index, then worker index) select independent bits.
+[[nodiscard]] inline uint64_t flowHash(const FiveTuple& t) noexcept {
+    uint64_t a = (static_cast<uint64_t>(t.src_ip) << 16) | t.src_port;
+    uint64_t b = (static_cast<uint64_t>(t.dst_ip) << 16) | t.dst_port;
+    if (a > b) { uint64_t tmp = a; a = b; b = tmp; }
+    uint64_t x = a * 0x9E3779B97F4A7C15ULL ^ (b + 0x632BE59BD9B4E019ULL + t.protocol);
+    x ^= x >> 30; x *= 0xBF58476D1CE4E5B9ULL;
+    x ^= x >> 27; x *= 0x94D049BB133111EBULL;
+    x ^= x >> 31;
+    return x;
+}
+
 // ============================================================================
 // Application Classification
 // ============================================================================

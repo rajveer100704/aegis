@@ -7,6 +7,7 @@
 #include <functional>
 #include <array>
 #include <memory>
+#include <atomic>
 
 namespace Aegis {
 
@@ -47,8 +48,10 @@ public:
     // Remove timed-out connections (returns number of connections evicted)
     size_t cleanupStale(std::chrono::seconds timeout) noexcept;
 
-    [[nodiscard]] size_t getActiveCount() const noexcept { return active_count_; }
-    [[nodiscard]] size_t getSeenCount() const noexcept { return total_seen_; }
+    // Written only by the owning worker thread; safe to read from any thread
+    // (relaxed snapshot).
+    [[nodiscard]] size_t getActiveCount() const noexcept { return active_count_.load(std::memory_order_relaxed); }
+    [[nodiscard]] size_t getSeenCount() const noexcept { return total_seen_.load(std::memory_order_relaxed); }
 
     void clear() noexcept;
 
@@ -63,8 +66,8 @@ private:
     std::unique_ptr<uint32_t[]> free_nodes_; // Size MaxConnections
     int32_t free_head_ = -1;
 
-    size_t active_count_ = 0;
-    size_t total_seen_ = 0;
+    std::atomic<size_t> active_count_{0};
+    std::atomic<size_t> total_seen_{0};
     size_t classified_count_ = 0;
     size_t blocked_count_ = 0;
 

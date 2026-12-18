@@ -41,6 +41,7 @@ bool PcapReader::open(const std::string& filename) {
         return false;
     }
     
+    last_status_ = ReadStatus::OK;
     return true;
 }
 
@@ -49,39 +50,46 @@ void PcapReader::close() {
         file_.close();
     }
     needs_byte_swap_ = false;
+    last_status_ = ReadStatus::NOT_OPEN;
 }
 
 bool PcapReader::readNextPacket(uint8_t* buffer, size_t max_len, uint32_t& ts_sec, uint32_t& ts_usec, uint32_t& incl_len) noexcept {
     if (!file_.is_open() || !buffer) {
+        last_status_ = ReadStatus::NOT_OPEN;
         return false;
     }
-    
+
     PcapPacketHeader header{};
     file_.read(reinterpret_cast<char*>(&header), sizeof(PcapPacketHeader));
     if (!file_.good()) {
+        // Zero bytes read means a clean EOF; a partial header is corruption.
+        last_status_ = (file_.gcount() == 0) ? ReadStatus::END_OF_FILE : ReadStatus::TRUNCATED;
         return false;
     }
-    
+
     if (needs_byte_swap_) {
         header.ts_sec = maybeSwap32(header.ts_sec);
         header.ts_usec = maybeSwap32(header.ts_usec);
         header.incl_len = maybeSwap32(header.incl_len);
         header.orig_len = maybeSwap32(header.orig_len);
     }
-    
+
     if (header.incl_len > global_header_.snaplen || header.incl_len > max_len) {
+        last_status_ = ReadStatus::OVERSIZED;
         return false;
     }
-    
+
     file_.read(reinterpret_cast<char*>(buffer), header.incl_len);
     if (!file_.good()) {
+        last_status_ = ReadStatus::TRUNCATED;
         return false;
     }
-    
+
     ts_sec = header.ts_sec;
     ts_usec = header.ts_usec;
     incl_len = header.incl_len;
-    
+
+    last_status_ = ReadStatus::OK;
     return true;
 }
 

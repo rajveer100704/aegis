@@ -33,6 +33,7 @@
 
 # Intermediate / Build artifacts
 [Bb]uild/
+build-*/
 [Dd]ebug/
 [Rr]elease/
 x64/
