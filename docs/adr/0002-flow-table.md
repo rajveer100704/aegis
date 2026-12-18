@@ -22,3 +22,8 @@ We will implement a flat, open-addressed hash map with linear probing or flat in
 ## Consequences
 * **Positive:** Fast connection tracking lookups (<50ns), zero heap allocations on new flow creation, high cache efficiency.
 * **Negative:** Fixed capacity. Requires sizing the table larger than the peak expected flow count (load factor ≤ 70%).
+
+## Implementation Status (2026-12 audit)
+* Implemented as **index chaining** (not open addressing): 131,072 bucket heads and a pool of 65,536 nodes per worker, so the load factor is at most 0.5. A lookup probes the forward tuple and then the reversed tuple. Inserts do not allocate.
+* When the pool is full, new flows are forwarded **untracked**. There is no eviction; `cleanupStale()` exists but the engine never schedules it.
+* The "<50 ns" figure is a design target. Flow lookup has not been benchmarked in isolation.

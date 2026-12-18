@@ -2,18 +2,18 @@
 
 Welcome to the official documentation site for **Aegis**.
 
-Aegis is a low-latency, multi-threaded Deep Packet Inspection (DPI) and packet filtering framework inspired by architectural patterns commonly used in high-performance packet processing systems, quantitative trading infrastructure, and network security software.
+Aegis is a multi-threaded Deep Packet Inspection (DPI) and packet-filtering engine for **offline PCAP replay**, built to study low-latency techniques: bounded lock-free SPSC queues, pre-allocated buffers and flow-affine sharding. It is an engineering study, not a production firewall: there is no live capture, no IPv6 and no TCP reassembly. It is unrelated to other projects named "Aegis" (for example an order-matching engine).
 
 ---
 
 ## Technical Highlights
 
-*   **Zero Heap Allocation on the Hot Path**: Pre-allocated contiguous memory pools (`PacketBufferPool`) manage packet memory. All components pass cache-aligned indices and zero-copy packet slices rather than allocating dynamic arrays or buffers.
-*   **Lock-Free Producer/Consumer Queues**: Uses bounded, single-producer single-consumer (`LockFreeSPSCQueue`) structures aligned to 64-byte CPU cache lines (`alignas(64)`) to completely eliminate mutex contention and false sharing.
+*   **No Heap Allocation on the Per-Packet Worker Path**: Packet blocks, queue rings and flow tables are pre-allocated. The steady-state per-packet path is verified allocation-free by a counting test. Start-up, rule updates and reporting do allocate ([details](06_MEMORY_ARCHITECTURE.md#5-hot-path-allocation-guarantees-measured)).
+*   **Lock-Free SPSC Queues**: Bounded single-producer/single-consumer ring buffers with acquire/release publication, cache-line-separated indices, and a graceful `close()` whose precondition (close happens-after the last push) is checked in sanitizer builds.
 *   **Zero-Copy Packet Parsing**: Designed `PacketView` containing offsets and nested sub-views directly mapping to raw packet header bytes, avoiding string copying.
-*   **Flow Affinity**: Distributes packets to dedicated worker cores using 5-tuple consistent hashing, ensuring flow affinity and enabling local connection tracking without cross-core locks.
-*   **Deterministic Latency**: All critical path algorithms use bounded structures, avoiding dynamic memory expansion or locks that introduce latency spikes.
-*   **Benchmark-Driven Optimization**: Optimization iterations are verified against microbenchmarks measuring nanosecond-level components.
+*   **Flow Affinity**: A direction-independent 5-tuple hash sends both directions of a connection to the same worker, which owns its flows with no cross-thread locking.
+*   **Ordered, Lossless Shutdown**: Close propagates reader → load balancers → workers → writer; every pool block is released exactly once, and this is checked after every engine test.
+*   **Reproducible Benchmarks**: Warm-up, repetitions, 95% confidence intervals and environment metadata, with JSON/CSV output ([methodology and results](09_BENCHMARK.md)).
 
 ---
 
@@ -53,8 +53,9 @@ Aegis stages are connected by bounded lock-free ring buffers to pipeline packet 
 ### Core Design Specifications
 - **[Architecture Design](03_ARCHITECTURE.md)**: Pipeline orchestrations, thread models, and synchronization details.
 - **[Memory Architecture](06_MEMORY_ARCHITECTURE.md)**: Cache-friendly contiguous pool buffer pre-allocations.
-- **[Concurrency Model](05_CONCURRENCY.md)**: Memory barriers, lock-free ring buffers, and RCU configurations.
-- **[Rule Engine & State](08_RULE_ENGINE.md)**: RCU-based subnet/wildcard rules and local connection maps.
+- **[Concurrency Model](05_CONCURRENCY.md)**: Queue topology, memory ordering, close/cancel contract, shutdown protocol.
+- **[Rule Engine & State](08_RULE_ENGINE.md)**: Copy-on-write IP/CIDR/port/app/domain rules and the per-worker rule reader.
+- **[2026-12 Lifecycle Audit](AUDIT_2026-12_LIFECYCLE.md)**: Defects found in v1.0, fixes, and validation status.
 
 ### Performance & Metrics
 - **[Benchmark Methodology](09_BENCHMARK.md)**: Performance measurement details and microbenchmark profiling.

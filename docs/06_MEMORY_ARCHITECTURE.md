@@ -1,6 +1,6 @@
 # Memory Architecture: Aegis Packet Engine
 
-## 1. Zero-Allocation Pipeline Principles
+## 1. Allocation Discipline on the Packet Path
 In low-latency systems, dynamic memory management (`malloc`, `free`, `new`, `delete`) is kept off the per-packet path. Aegis pre-allocates packet blocks, queue rings and flow tables at initialisation. The guarantee is scoped and measured (section 5): **no heap allocation on the steady-state per-packet worker path and in queue/pool operations**. It is not a claim about the whole application, since start-up, rule updates, reporting and PCAP stream I/O do allocate.
 
 ```

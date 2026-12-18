@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -62,9 +61,20 @@ std::mutex mu;                 // guards `engine` and `label`
 DPIEngine* engine = nullptr;   // engine currently running, if any
 std::string label;             // current test
 std::atomic<uint64_t> progress{0};
-std::mutex stop_mu;
-std::condition_variable stop_cv;
-bool stop_flag = false;
+// Plain atomic flag polled in short slices. (A condition_variable::wait_for
+// would be the usual choice, but libstdc++ 11 implements it with
+// pthread_cond_clockwait, which GCC 11's ThreadSanitizer does not intercept;
+// TSan then reports a bogus "double lock" of the associated mutex.)
+std::atomic<bool> stop_flag{false};
+
+// Sleeps up to `ms`; returns true early if stop was requested.
+bool sleepUnlessStopped(int ms) {
+    for (int waited = 0; waited < ms; waited += 100) {
+        if (stop_flag.load(std::memory_order_acquire)) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return stop_flag.load(std::memory_order_acquire);
+}
 
 void setLabel(const std::string& l) {
     std::lock_guard<std::mutex> lock(mu);
@@ -110,8 +120,7 @@ std::string snapshot() { // caller holds mu
 void run(int limit_sec) {
     uint64_t last = progress.load();
     auto last_change = std::chrono::steady_clock::now();
-    std::unique_lock<std::mutex> stop_lock(stop_mu);
-    while (!stop_cv.wait_for(stop_lock, std::chrono::seconds(1), [] { return stop_flag; })) {
+    while (!sleepUnlessStopped(1000)) {
         const uint64_t now_progress = progress.load();
         const auto now = std::chrono::steady_clock::now();
         if (now_progress != last) {
@@ -129,7 +138,7 @@ void run(int limit_sec) {
         }
         std::cerr << "\n[watchdog] no test/run completed for " << limit_sec << " s in: " << current
                   << "\n[watchdog] snapshot 1:\n" << first << memoryInfo();
-        if (stop_cv.wait_for(stop_lock, std::chrono::seconds(10), [] { return stop_flag; })) return;
+        if (sleepUnlessStopped(10000)) return;
         {
             std::lock_guard<std::mutex> lock(mu);
             second = snapshot();
@@ -1458,11 +1467,7 @@ int main(int argc, char** argv) {
         }
     }
     if (watchdog.joinable()) {
-        {
-            std::lock_guard<std::mutex> lock(Watchdog::stop_mu);
-            Watchdog::stop_flag = true;
-        }
-        Watchdog::stop_cv.notify_all();
+        Watchdog::stop_flag.store(true, std::memory_order_release);
         watchdog.join();
     }
     std::cout << "All Aegis Tests Passed Successfully! (" << executed << " test functions)" << std::endl;

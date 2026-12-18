@@ -1,5 +1,10 @@
 # Technical Requirements Document (TRD): Aegis Packet Engine
 
+> **Status note (2026-12):** this document is the original technical design
+> target. Where it differs from the code (YAML/JSON topology config and core
+> pinning are not implemented; IPv6 is not parsed), the code and
+> `03_ARCHITECTURE.md` / `05_CONCURRENCY.md` describe what actually exists.
+
 ## 1. System Architecture Overview
 Aegis is composed of a multi-stage pipeline designed to minimize cache misses, eliminate dynamic memory allocations during packet processing, and run without lock contention.
 
