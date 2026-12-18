@@ -1687,6 +1687,36 @@ void testUniqueTempDirsUnderConcurrency() {
     }
 }
 
+// Regression (PR #1 review): a write error that only surfaces when the output
+// is flushed or closed at the end of the run must fail processFile(). A
+// close()-only failure (delayed write errors on e.g. NFS) cannot be injected
+// portably; on Linux /dev/full makes the final flush fail, which exercises
+// the same end-of-run accounting.
+void testEngineEndOfRunWriteErrorFailsRun() {
+#if defined(__linux__)
+    if (!std::filesystem::exists("/dev/full")) {
+        std::cout << "[Test] End-of-run write error: skipped (/dev/full not available)" << std::endl;
+        return;
+    }
+    std::cout << "[Test] End-of-run write error (output = /dev/full) fails the run..." << std::endl;
+    CorpusOptions opt;
+    opt.num_flows = 20;   // output fits in the 1 MiB buffer: the only write is at flush
+    auto corpus = generateCorpus(opt);
+    const std::string in = tempPath("devfull_in.pcap");
+    AEGIS_ASSERT(writePcap(in, corpusRecords(corpus)));
+    DPIEngine e(DPIEngine::Config{});
+    AEGIS_ASSERT(e.initialize());
+    AEGIS_ASSERT(!e.processFile(in, "/dev/full"));
+    const auto s = e.getPipelineStats();
+    AEGIS_ASSERT(s.write_errors > 0);
+    AEGIS_ASSERT_EQ(s.packets_read, static_cast<uint64_t>(corpus.size()));
+    AEGIS_ASSERT_EQ(s.buffers_outstanding, uint64_t{0});
+    removeArtifacts({in});
+#else
+    std::cout << "[Test] End-of-run write error: skipped (needs Linux /dev/full)" << std::endl;
+#endif
+}
+
 void testEngineStopDuringIngestion() {
     CorpusOptions opt;
     opt.num_flows = scaled(6000, 800);
@@ -1798,7 +1828,7 @@ int main(int argc, char** argv) {
                     testEngineInputErrors, testEngineStopDuringIngestion, testEngineRepeatedRunsAndLifecycle,
                     testEngineInitializeRetryAfterRulesFailure, testPcapReadFailureClassification,
                     testEnginePartialStartupFailureCleanup, testEngineRejectsSameInputAndOutput,
-                    testUniqueTempDirsUnderConcurrency}},
+                    testUniqueTempDirsUnderConcurrency, testEngineEndOfRunWriteErrorFailsRun}},
         {"alloc", {testHotPathAllocationFree}},
         {"watchdog_selftest", {testWatchdogSelfTest}}, // opt-in only, never in `order`
     };

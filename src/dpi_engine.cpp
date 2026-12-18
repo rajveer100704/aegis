@@ -223,11 +223,14 @@ void DPIEngine::waitForCompletionLocked() {
     }
 
     if (output_file_.is_open()) {
+        // A failure may surface at flush() or only at close() (filesystems
+        // that report delayed write errors on close); either fails the run.
         output_file_.flush();
-        if (!output_file_.good()) {
+        const bool flushed = output_file_.good();
+        output_file_.close();
+        if (!flushed || output_file_.fail()) {
             bumpCounter(write_errors_);
         }
-        output_file_.close();
     }
     pcap_reader_.close();
 
