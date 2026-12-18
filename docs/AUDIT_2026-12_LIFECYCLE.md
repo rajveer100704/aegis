@@ -235,7 +235,7 @@ Notes:
   builds; it runs in Release and checked builds on every platform.
 
 Test count after these fixes: 38 test functions in 9 CTest groups, plus 3
-benchmark CTests.
+benchmark CTests. (See §7.1 for the current count.)
 
 Validation of the fixes at `7d60426` (local; the clang and MSVC jobs run in CI):
 
@@ -246,3 +246,30 @@ Validation of the fixes at `7d60426` (local; the clang and MSVC jobs run in CI):
 | WSL2 Ubuntu 22.04, GCC 11.4, Release | 12/12 CTest (40 s) | n/a | off |
 | Linux ASan+UBSan (`-j1`) | 12/12 CTest (39 s) | 0 | 0 |
 | Linux TSan (`-j1`, `setarch -R`) | 12/12 CTest (335 s; engine 248 s) | 0 | 0 |
+
+### 7.1 Second review pass (Proofline, at `f3c0683`)
+
+All 8 original threads were verified against the fixes and closed. The
+second pass raised 4 new findings. All 4 are valid, and each is fixed in its
+own commit.
+
+| # | Finding | Reproduction before the fix | Fix | Regression test | Commit |
+|---|---|---|---|---|---|
+| N1 | Zero-padded port/CIDR rules dropped by width checks | `"000053"` not blocked (v1.0's `std::stoi` accepted it) | Bounded digit parser; leading zeros accepted | `testRulesWhitespacePaddedPortAndCidr` (extended) | `6a82688` |
+| N2 | Output `close()` failure not counted as a write error | Not reproducible portably: needs a filesystem that fails `close()` after a successful flush | Check the stream after `close()` as well | `testEngineEndOfRunWriteErrorFailsRun` (Linux `/dev/full`; guards the end-of-run accounting, also passes on the old code) | `0952de1` |
+| N3 | Concurrent benchmark runs share fixed temp PCAP paths | Two concurrent `--only pipeline` runs failed 4 of 5 rounds | Private directory per invocation (`makeUniqueTempDir`) | `testUniqueTempDirsUnderConcurrency`; 0 of 5 concurrent rounds failed after the fix | `5fe2df5` |
+| N4 | Unescaped compiler flags in the build-info header | Header with `-DX="a b"` failed to compile (MinGW GCC 15.2) | Escape `\` and `"` before `configure_file` | CTest `aegis.build_info_escaping` | `779d2a8` |
+
+Test count: 40 test functions in 9 CTest groups, plus 4 more CTests
+(benchmark smoke, two benchmark affinity tests, build-info escaping): 13
+CTests in total.
+
+Validation at `0952de1` (local; clang and MSVC run in CI):
+
+| Platform / build | Result | Sanitizer reports | Contract violations |
+|---|---|---|---|
+| Windows 11, MinGW GCC 15.2, Release | 13/13 CTest; 40/40 test functions; 0 build warnings | n/a | off |
+| Windows, Release with `AEGIS_QUEUE_CONTRACT_CHECKS=ON` | 13/13 CTest; 40/40 test functions | n/a | 0 unexpected |
+| WSL2 Ubuntu 22.04, GCC 11.4, Release | 13/13 CTest (44 s) | n/a | off |
+| Linux ASan+UBSan (`-j1`) | 13/13 CTest (38 s) | 0 | 0 |
+| Linux TSan (`-j1`, `setarch -R`) | 13/13 CTest (246 s; engine 162 s) | 0 | 0 |
