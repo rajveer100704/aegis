@@ -131,10 +131,12 @@ void run(int limit_sec) {
         if (now - last_change < std::chrono::seconds(limit_sec)) continue;
 
         std::string first, second, current;
+        bool live = false;
         {
             std::lock_guard<std::mutex> lock(mu);
             current = label;
             first = snapshot();
+            live = engine && engine->isRunning();
         }
         std::cerr << "\n[watchdog] no test/run completed for " << limit_sec << " s in: " << current
                   << "\n[watchdog] snapshot 1:\n" << first << memoryInfo();
@@ -142,10 +144,16 @@ void run(int limit_sec) {
         {
             std::lock_guard<std::mutex> lock(mu);
             second = snapshot();
+            live = live && engine && engine->isRunning();
         }
         std::cerr << "[watchdog] snapshot 2 (+10 s):\n" << second << memoryInfo();
-        if (progress.load() != last || second != first) {
-            std::cerr << "[watchdog] pipeline state is changing: slow, not stalled; continuing" << std::endl;
+        // Only a running pipeline whose state is frozen counts as a stall; with
+        // no running engine the test thread itself is busy (corpus generation,
+        // output verification) and the watchdog just reports.
+        if (!live || progress.load() != last || second != first) {
+            std::cerr << (live ? "[watchdog] pipeline state is changing: slow, not stalled; continuing"
+                               : "[watchdog] no running pipeline: test thread busy; continuing")
+                      << std::endl;
             last = progress.load();
             last_change = std::chrono::steady_clock::now();
             continue;

@@ -185,8 +185,10 @@ completes within that time, it prints the current test and two
 `DPIEngine::diagnosticSnapshot()` dumps 10 s apart: per-stage queue depth,
 closed flags, thread-running flags, counters, pool occupancy, and on Linux
 process RSS/swap and system memory. If the two snapshots differ, the pipeline
-is slow and the watchdog keeps waiting. If they are identical, it aborts with
-"no forward progress". The snapshot reads only atomics and takes no lock.
+is slow and the watchdog keeps waiting. It aborts with "no forward progress"
+only if an engine is running and its state is identical in both snapshots.
+With no running engine (the test thread is generating or verifying data), it
+only reports. The snapshot reads only atomics and takes no lock.
 
 ## 8. Known limitations
 
