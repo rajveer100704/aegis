@@ -170,3 +170,12 @@ add_test(NAME aegis.benchmark_smoke
                                  --csv ${CMAKE_BINARY_DIR}/bench_smoke.csv)
 set_tests_properties(aegis.benchmark_smoke PROPERTIES
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR} TIMEOUT 900 LABELS benchmark)
+# Regression (PR #1 review): CPU 4000 cannot be pinned anywhere (beyond the
+# Windows 64-bit mask and glibc's CPU_SETSIZE), so the producer and consumer
+# threads both take the pin-failure path concurrently. Under TSan any race in
+# that path fails this test.
+add_test(NAME aegis.benchmark_pin_failure
+         COMMAND aegis_benchmark --quick --only spsc_throughput --pin 4000,4000
+                                 --json ${CMAKE_BINARY_DIR}/bench_pin_failure.json)
+set_tests_properties(aegis.benchmark_pin_failure PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR} TIMEOUT 900 LABELS benchmark)

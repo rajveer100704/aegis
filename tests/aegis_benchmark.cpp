@@ -24,6 +24,7 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <stdexcept>
 #include <sstream>
 #include <string>
@@ -105,6 +106,9 @@ struct Result {
 };
 
 struct PinState {
+    // Written by the benchmark's producer and consumer threads when pinning
+    // fails, so every access after threads exist goes through `mutex`.
+    std::mutex mutex;
     std::string description = "disabled";
 };
 
@@ -120,8 +124,14 @@ void pinOrNote(int cpu, const char* role) {
         if (!reported.exchange(true)) {
             std::cerr << "[affinity] could not pin " << role << " thread to CPU " << cpu << ": " << why << std::endl;
         }
+        std::lock_guard<std::mutex> lock(g_pin.mutex);
         g_pin.description = "requested but failed: " + why;
     }
+}
+
+std::string pinDescription() {
+    std::lock_guard<std::mutex> lock(g_pin.mutex);
+    return g_pin.description;
 }
 
 // Runs `once` warmup+reps times; `once` returns the per-repetition value or
@@ -610,7 +620,7 @@ void printHuman(const EnvInfo& e, const Options& o) {
               << " ns/tick, invariant TSC: " << (e.tsc_invariant ? "yes" : "no")
               << ", read-pair overhead " << e.timer_overhead_ns << " ns, steady_clock step "
               << e.steady_clock_resolution_ns << " ns)\n"
-              << " affinity       : " << g_pin.description << "\n"
+              << " affinity       : " << pinDescription() << "\n"
               << " repetitions    : " << o.warmup << " warm-up + " << o.reps << " measured"
               << (o.quick ? " (--quick: reduced sizes, NOT for reporting)" : "") << "\n"
               << "=================================================================\n";
@@ -662,7 +672,7 @@ bool writeJson(const std::string& path, const EnvInfo& e, const Options& o) {
       << "    \"tsc_invariant\": " << (e.tsc_invariant ? "true" : "false") << ",\n"
       << "    \"timer_overhead_ns\": " << jsonNumber(e.timer_overhead_ns) << ",\n"
       << "    \"steady_clock_resolution_ns\": " << jsonNumber(e.steady_clock_resolution_ns) << ",\n"
-      << "    \"affinity\": " << str(g_pin.description) << "\n  },\n"
+      << "    \"affinity\": " << str(pinDescription()) << "\n  },\n"
       << "  \"parameters\": {\n"
       << "    \"warmup_repetitions\": " << o.warmup << ",\n"
       << "    \"measured_repetitions\": " << o.reps << ",\n"
