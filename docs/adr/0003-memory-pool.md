@@ -22,3 +22,9 @@ We will implement a contiguous `PacketBufferPool` allocated once during system s
 ## Consequences
 * **Positive:** Constant-time buffer allocation/deallocation, zero heap allocations on the packet path, safe multi-threaded buffer sharing via atomic reference counts.
 * **Negative:** Fixed capacity. System limits must be sized appropriately (e.g. 65,536 buffers) to avoid packet drops under extreme network queues.
+
+## Implementation Status (2026-12 audit)
+* The free-index queue is SPSC, so the pool has exactly one acquirer (the reader) and one releaser (the writer). v1.0 also released blocks from the reader (on parse failure and EOF), giving the free list two producers. The reader now keeps such blocks as a reusable spare; the engine returns the spare after all threads are joined.
+* Workers never release blocks: DROP packets travel to the writer like FORWARD packets, giving one release point.
+* `releaseBlock()` refuses to decrement a zero reference count and counts the misuse (`getInvalidReleaseCount()`), so a double release cannot duplicate an index on the free list.
+* "Safe multi-threaded sharing via reference counts" holds only if the final release happens on the releaser thread.

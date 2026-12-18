@@ -87,8 +87,9 @@ Connection* ConnectionTracker::getOrCreateConnection(const FiveTuple& tuple) noe
     node.next_idx = buckets_[bucket];
     buckets_[bucket] = static_cast<uint32_t>(node_idx);
 
-    active_count_++;
-    total_seen_++;
+    // Single writer: plain load+store instead of a locked RMW.
+    active_count_.store(active_count_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    total_seen_.store(total_seen_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     
     return &node.conn;
 }
@@ -155,7 +156,7 @@ size_t ConnectionTracker::cleanupStale(std::chrono::seconds timeout) noexcept {
 
             if (unlinked) {
                 freeNode(i);
-                active_count_--;
+                active_count_.store(active_count_.load(std::memory_order_relaxed) - 1, std::memory_order_relaxed);
                 removed++;
             }
         }
@@ -172,7 +173,7 @@ void ConnectionTracker::clear() noexcept {
         free_nodes_[i] = i;
     }
     free_head_ = static_cast<int32_t>(MaxConnections - 1);
-    active_count_ = 0;
+    active_count_.store(0, std::memory_order_relaxed);
 }
 
 void ConnectionTracker::forEach(std::function<void(const Connection&)> callback) const {

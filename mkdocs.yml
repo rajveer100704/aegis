@@ -64,6 +64,7 @@ nav:
     - Benchmark Methodology: 09_BENCHMARK.md
     - Optimization Log: 15_OPTIMIZATION_LOG.md
     - Complexity Analysis: 16_COMPLEXITY_TABLE.md
+    - 2026-12 Lifecycle Audit: AUDIT_2026-12_LIFECYCLE.md
   - Architecture Decision Records (ADR):
     - ADR 0001 Ring Buffer: adr/0001-ring-buffer.md
     - ADR 0002 Flow Table: adr/0002-flow-table.md

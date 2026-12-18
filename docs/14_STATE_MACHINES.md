@@ -26,71 +26,67 @@ stateDiagram-v2
 
 ---
 
-## 2. Dynamic Rule Reload Lifecycle (RCU Pattern)
-Aegis allows rules to be updated at runtime without interrupting fast path worker execution.
+## 2. Dynamic Rule Reload Lifecycle (copy-on-write + version counter)
+Rules can be updated at runtime without stopping workers. There are no sleeps or epochs: the old table is freed by whichever thread drops the last `shared_ptr` reference to it.
 
 ```mermaid
 sequenceDiagram
-    participant WorkerThread as Worker Thread
-    participant Global as Global Store
-    participant ControlThread as Control/Admin Thread
+    participant W as Worker (RuleReader)
+    participant RM as RuleManager
+    participant C as Control thread
 
-    Note over WorkerThread, Global: Worker reads rules pointer
-    WorkerThread->>Global: Load active_rules_ (Acquire/Consume)
-    WorkerThread->>WorkerThread: Evaluate packets using ActiveRulesV1
-    
-    Note over ControlThread: Admin triggers reload
-    ControlThread->>ControlThread: Parse new rules from disk
-    ControlThread->>ControlThread: Allocate RuleTableV2
-    ControlThread->>Global: Swap active_rules_ (Exchange V2 for V1)
-    
-    Note over WorkerThread, Global: New packet arrives
-    WorkerThread->>Global: Load active_rules_ (Acquire)
-    WorkerThread->>WorkerThread: Evaluate packets using ActiveRulesV2
-    
-    Note over ControlThread: Reclamation phase
-    ControlThread->>ControlThread: Sleep (wait for in-flight packets to drain)
-    ControlThread->>ControlThread: Deallocate RuleTableV1 (Safe Free)
+    W->>RM: version() (acquire load) == cached → use cached snapshot V1
+    C->>RM: lock write_mutex_, copy V1 → V2, modify
+    C->>RM: atomic_store(active_rules_, V2)
+    C->>RM: version_.fetch_add(1, release)
+    W->>RM: version() changed → atomic_load(active_rules_) → snapshot V2
+    Note over W: V1 freed when its last holder releases it<br/>(may be this worker: one deallocation per update)
 ```
 
 ---
 
 ## 3. Packet Buffer Lifecycle
-The memory of packet data travels through a dedicated lifecycle to prevent allocations.
+There is one acquirer (the reader) and one releaser (the writer). Both FORWARD and DROP packets travel to the writer.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PREALLOCATED : Engine Start (Contiguous Array)
-    PREALLOCATED --> INGESTION : Ingestion thread pops index from Free List
-    INGESTION --> BALANCED : Loaded into SPSC queue
-    BALANCED --> WORKER_INSPECT : Popped by Fast Path core
-    WORKER_INSPECT --> OUTPUT_QUEUE : Action: FORWARD (ref_count maintained)
-    WORKER_INSPECT --> RECLAIMED : Action: DROP (ref_count -> 0)
-    OUTPUT_QUEUE --> WRITE_OUT : Written to PCAP by Writer
-    WRITE_OUT --> RECLAIMED : Ref_count decremented to 0
-    RECLAIMED --> PREALLOCATED : Index returned to Free List
+    [*] --> FREE : Engine initialize (contiguous array, all indices on free list)
+    FREE --> READER : acquireBlock() (reader thread only)
+    READER --> READER : read/parse failed → kept as spare, reused for next read
+    READER --> LB_QUEUE : blockingPush succeeded
+    LB_QUEUE --> WORKER_QUEUE : LB blockingPush succeeded
+    WORKER_QUEUE --> WRITER_QUEUE : worker sets action FORWARD or DROP, blockingPush
+    WRITER_QUEUE --> FREE : writer writes (FORWARD) or counts (DROP), then releaseBlock()
+    READER --> FREE : after all joins, engine releases the reader's spare
 ```
+
+A refused push (impossible while the close contract is respected) leaves the
+block with the stage that tried to push it. The block is counted in
+`reader_rejected`/`stage_rejected`, stays outstanding, and makes
+`processFile()` return false.
 
 ---
 
-## 4. Worker Thread Lifecycle
-Fast Path worker threads run a deterministic loop to maximize throughput.
+## 4. Stage Thread Lifecycle (LB, worker, writer)
 
 ```mermaid
 stateDiagram-v2
-    [*] --> INITIALIZING : Pin to CPU Core, allocate local FlowTable
-    INITIALIZING --> POLLING : Enter Spin-Loop
-    POLLING --> PROCESSING : Packet available in SPSC input queue
-    PROCESSING --> EVALUATE_FLOW : Extract 5-tuple
-    EVALUATE_FLOW --> INSPECT_PAYLOAD : Flow not classified
-    INSPECT_PAYLOAD --> APPLY_RULES : App detected / fallback
-    EVALUATE_FLOW --> APPLY_RULES : Flow already classified
-    APPLY_RULES --> FORWARD : Allow
-    APPLY_RULES --> DROP : Block
-    FORWARD --> POST_PROCESS : Push to Output Queue
-    DROP --> POST_PROCESS : Reclaim Buffer Block
-    POST_PROCESS --> SWEEP_FLOWS : Check timeout epoch (every 10k packets)
-    SWEEP_FLOWS --> POLLING : Loop
-    POLLING --> SHUTDOWN : Shutdown flag set
-    SHUTDOWN --> [*] : Join thread
+    [*] --> RUNNING : start() (single use)
+    RUNNING --> RUNNING : blockingPop → process → blockingPush downstream
+    RUNNING --> DRAINED : blockingPop returns false (input closed by its producer AND empty)
+    DRAINED --> CLOSED_DOWNSTREAM : close() own output queue(s) (this stage is their only producer)
+    CLOSED_DOWNSTREAM --> [*] : thread exits, joined by waitForCompletion() in topology order
 ```
+
+The writer has no downstream queue. It exits when every worker queue is
+`drained()` (closed by its worker and empty). There is no shutdown flag, no
+CPU pinning and no periodic flow sweep in the current implementation.
+
+**Failed start-up.** If creating a stage thread throws (for example
+`std::system_error` from `std::thread`), the stages that were never created
+would never close their downstream queues, and the started stages would wait
+forever. `DPIEngine` therefore cancels every pipeline queue, joins the
+started stages through the normal shutdown path, moves to FINISHED and
+rethrows. A failure to create the reader thread in `processFile()` takes the
+normal shutdown path, because nothing has been pushed yet.
+

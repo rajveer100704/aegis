@@ -3,6 +3,8 @@
 #include <sstream>
 #include <iomanip>
 #include <chrono>
+#include <filesystem>
+#include <system_error>
 
 namespace Aegis {
 
@@ -15,218 +17,373 @@ DPIEngine::~DPIEngine() {
 }
 
 bool DPIEngine::initialize() {
-    int num_workers = config_.num_load_balancers * config_.workers_per_lb;
-    
-    // Allocate private SPSC queues from workers to writer
+    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+    if (state_ != State::CREATED) {
+        return state_ == State::INITIALIZED;
+    }
+    if (config_.num_load_balancers < 1 || config_.workers_per_lb < 1) {
+        std::cerr << "Error: num_load_balancers and workers_per_lb must be >= 1" << std::endl;
+        return false;
+    }
+    const int num_workers = config_.num_load_balancers * config_.workers_per_lb;
+
+    // Load rules before creating any pipeline object, so a failure leaves the
+    // engine untouched in State::CREATED and initialize() can be retried.
+    if (!config_.rules_file.empty()) {
+        if (!rule_manager_->loadRules(config_.rules_file)) {
+            std::cerr << "Error: Could not load rules file: " << config_.rules_file << std::endl;
+            return false;
+        }
+    }
+
+    // One private SPSC queue per worker towards the writer.
     worker_to_writer_queues_.reserve(num_workers);
     raw_writer_queues_.reserve(num_workers);
     for (int i = 0; i < num_workers; ++i) {
-        auto q = std::make_unique<LockFreeSPSCQueue<PacketView, 8192>>();
+        auto q = std::make_unique<PacketQueue>();
         raw_writer_queues_.push_back(q.get());
         worker_to_writer_queues_.push_back(std::move(q));
     }
-    
+
     global_conn_table_ = std::make_unique<GlobalConnectionTable>(num_workers);
-    
-    // Initialize worker cores
+
     worker_manager_ = std::make_unique<WorkerManager>(num_workers, rule_manager_.get(), raw_writer_queues_);
     for (int i = 0; i < num_workers; ++i) {
         global_conn_table_->registerTracker(i, &worker_manager_->getWorker(i).getConnectionTracker());
     }
-    
-    // Initialize load balancer manager
+
     auto worker_queues = worker_manager_->getQueuePtrs();
     lb_manager_ = std::make_unique<LBManager>(config_.num_load_balancers, config_.workers_per_lb, worker_queues);
-    
-    if (!config_.rules_file.empty()) {
-        loadRules(config_.rules_file);
-    }
-    
+
+    // Output stream buffer allocated once, outside the packet path.
+    output_buffer_.resize(1 << 20);
+
+    state_ = State::INITIALIZED;
     return true;
 }
 
 bool DPIEngine::processFile(const std::string& input_file, const std::string& output_file) {
-    output_file_.open(output_file, std::ios::binary);
-    if (!output_file_.is_open()) {
-        std::cerr << "Error: Could not open output file: " << output_file << std::endl;
-        return false;
+    {
+        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+        if (state_ != State::INITIALIZED) {
+            std::cerr << "Error: processFile requires a freshly initialized engine (single-use)" << std::endl;
+            return false;
+        }
+
+        // Validate input before any thread exists: a missing or corrupt file
+        // fails fast with nothing to unwind.
+        if (config_.verbose) {
+            std::cout << "[Reader] Opening input file: " << input_file << std::endl;
+        }
+        if (!pcap_reader_.open(input_file)) {
+            std::cerr << "[Reader] Error: Failed to open input file: " << input_file << std::endl;
+            reader_status_.store(PcapReader::ReadStatus::NOT_OPEN, std::memory_order_relaxed);
+            return false;
+        }
+
+        // Opening the output truncates it; if it is the input (same path, an
+        // alias or a hard link) that would destroy the capture being read.
+        std::error_code same_ec;
+        if (std::filesystem::equivalent(input_file, output_file, same_ec) && !same_ec) {
+            std::cerr << "Error: input and output refer to the same file: " << input_file << std::endl;
+            pcap_reader_.close();
+            return false;
+        }
+
+        output_file_.rdbuf()->pubsetbuf(output_buffer_.data(), static_cast<std::streamsize>(output_buffer_.size()));
+        output_file_.open(output_file, std::ios::binary | std::ios::trunc);
+        if (!output_file_.is_open()) {
+            std::cerr << "Error: Could not open output file: " << output_file << std::endl;
+            pcap_reader_.close();
+            return false;
+        }
+        if (!writeOutputHeader(pcap_reader_.getGlobalHeader())) {
+            std::cerr << "Error: Failed to write PCAP global header to output" << std::endl;
+            output_file_.close();
+            pcap_reader_.close();
+            return false;
+        }
+
+        startLocked();
+        // Thread creation gives the reader a happens-before view of
+        // pcap_reader_ and the reset counters.
+        try {
+            reader_thread_ = std::thread(&DPIEngine::readerThreadFunc, this);
+        } catch (...) {
+            // No reader, so nothing was ever pushed: the normal shutdown
+            // closes the LB inputs and drains the (empty) pipeline.
+            waitForCompletionLocked();
+            throw;
+        }
     }
-    
-    start();
-    
-    // Start Ingestion Reader Thread
-    processing_complete_.store(false, std::memory_order_release);
-    reader_success_.store(true, std::memory_order_release);
-    reader_thread_ = std::thread(&DPIEngine::readerThreadFunc, this, input_file);
-    
+
     waitForCompletion();
-    
-    stop();
-    return reader_success_.load(std::memory_order_acquire);
+
+    // END_OF_FILE implies the reader consumed the whole input (a stop request
+    // that arrived earlier leaves the status at OK).
+    const auto stats = getPipelineStats();
+    return stats.reader_status == PcapReader::ReadStatus::END_OF_FILE &&
+           stats.write_errors == 0 &&
+           stats.reader_rejected == 0 &&
+           stats.stage_rejected == 0 &&
+           stats.residual_packets == 0 &&
+           stats.buffers_outstanding == 0 &&
+           stats.invalid_releases == 0;
 }
 
 void DPIEngine::start() {
-    if (running_.load(std::memory_order_acquire)) return;
+    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+    startLocked();
+}
+
+void DPIEngine::startLocked() {
+    if (state_ != State::INITIALIZED) return;
+    state_ = State::RUNNING;
     running_.store(true, std::memory_order_release);
-    
-    // Start Output Writer thread
-    output_thread_ = std::thread(&DPIEngine::outputThreadFunc, this);
-    
-    // Start pipeline stages
-    worker_manager_->startAll();
-    lb_manager_->startAll();
+
+    // Consumers are started before producers; any order would be correct
+    // because the queues buffer, but this avoids an initial backlog.
+    try {
+        output_thread_ = std::thread(&DPIEngine::outputThreadFunc, this);
+        worker_manager_->startAll();
+        lb_manager_->startAll();
+    } catch (...) {
+        abortStartLocked();
+        throw;
+    }
+}
+
+void DPIEngine::abortStartLocked() noexcept {
+    // A stage whose thread was never created never closes its downstream
+    // queues, so the normal close cascade would leave the stages that did
+    // start blocked forever. Cancel every queue (cancel() is the third-thread
+    // abort; no packet exists yet because neither the reader nor an external
+    // producer has run), then join through the normal shutdown path.
+    for (int i = 0; i < lb_manager_->getNumLBs(); ++i) lb_manager_->getLB(i).getInputQueue().cancel();
+    for (int i = 0; i < worker_manager_->getNumWorkers(); ++i) worker_manager_->getWorkerQueue(i).cancel();
+    for (auto* q : raw_writer_queues_) q->cancel();
+    waitForCompletionLocked();
+}
+
+void DPIEngine::requestStop() noexcept {
+    stop_requested_.store(true, std::memory_order_release);
 }
 
 void DPIEngine::stop() {
-    if (!running_.load(std::memory_order_acquire)) return;
-    running_.store(false, std::memory_order_release);
-    
-    if (reader_thread_.joinable()) {
-        reader_thread_.join();
-    }
-    
-    lb_manager_->stopAll();
-    worker_manager_->stopAll();
-    
-    if (output_thread_.joinable()) {
-        output_thread_.join();
-    }
-    
-    if (output_file_.is_open()) {
-        output_file_.close();
-    }
+    requestStop();
+    waitForCompletion();
 }
 
 void DPIEngine::waitForCompletion() {
+    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+    waitForCompletionLocked();
+}
+
+void DPIEngine::waitForCompletionLocked() {
+    if (state_ != State::RUNNING) return;
+
+    // 1. Reader: finishes at EOF/error/stop request and closes the LB inputs.
     if (reader_thread_.joinable()) {
         reader_thread_.join();
     }
-    
-    // Wait until all queues are drained
-    bool queues_empty = false;
-    while (!queues_empty) {
-        queues_empty = true;
-        
-        // 1. Check Load Balancer input queues
-        for (int i = 0; i < config_.num_load_balancers; ++i) {
-            if (!lb_manager_->getLB(i).getInputQueue().empty()) {
-                queues_empty = false;
-                break;
-            }
+    // Without a reader thread the caller was the producer; either way no one
+    // pushes into the LB inputs any more, so closing them is now safe.
+    for (int i = 0; i < lb_manager_->getNumLBs(); ++i) {
+        lb_manager_->getLB(i).getInputQueue().close();
+    }
+
+    // 2. Load balancers drain, then close their worker queues.
+    lb_manager_->joinAll();
+    // 3. Workers drain, then close their writer queues.
+    worker_manager_->joinAll();
+    // 4. Writer drains until every writer queue is closed and empty.
+    if (output_thread_.joinable()) {
+        output_thread_.join();
+    }
+
+    // 5. All pipeline threads are joined: from here on this thread is the
+    //    only user of the queues and the pool. Under the protocol above every
+    //    queue is empty; anything left is a bug, counted and reclaimed.
+    uint64_t residual = 0;
+    PacketView view;
+    auto reclaim = [&](PacketQueue& q) {
+        while (q.pop(view)) {
+            ++residual;
+            packet_pool_.releaseBlock(view.block_idx);
         }
-        if (!queues_empty) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            continue;
-        }
-        
-        // 2. Check Worker input queues
-        int num_workers = config_.num_load_balancers * config_.workers_per_lb;
-        for (int i = 0; i < num_workers; ++i) {
-            if (!worker_manager_->getWorker(i).getInputQueue().empty()) {
-                queues_empty = false;
-                break;
-            }
-        }
-        if (!queues_empty) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            continue;
-        }
-        
-        // 3. Check Worker-to-Writer output queues
-        for (auto* q : raw_writer_queues_) {
-            if (!q->empty()) {
-                queues_empty = false;
-                break;
-            }
-        }
-        if (!queues_empty) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    };
+    for (int i = 0; i < lb_manager_->getNumLBs(); ++i) reclaim(lb_manager_->getLB(i).getInputQueue());
+    for (int i = 0; i < worker_manager_->getNumWorkers(); ++i) reclaim(worker_manager_->getWorkerQueue(i));
+    for (auto* q : raw_writer_queues_) reclaim(*q);
+    residual_packets_.store(residual, std::memory_order_relaxed);
+
+    if (reader_spare_block_ >= 0) {
+        packet_pool_.releaseBlock(static_cast<uint32_t>(reader_spare_block_));
+        reader_spare_block_ = -1;
+    }
+
+    if (output_file_.is_open()) {
+        // A failure may surface at flush() or only at close() (filesystems
+        // that report delayed write errors on close); either fails the run.
+        output_file_.flush();
+        const bool flushed = output_file_.good();
+        output_file_.close();
+        if (!flushed || output_file_.fail()) {
+            bumpCounter(write_errors_);
         }
     }
-    
-    processing_complete_.store(true, std::memory_order_release);
+    pcap_reader_.close();
+
+    running_.store(false, std::memory_order_release);
+    state_ = State::FINISHED;
 }
 
-void DPIEngine::readerThreadFunc(const std::string& input_file) {
-    std::cout << "[Reader] Opening input file: " << input_file << std::endl;
-    PcapReader reader;
-    if (!reader.open(input_file)) {
-        std::cerr << "[Reader] Error: Failed to open input file: " << input_file << std::endl;
-        reader_success_.store(false, std::memory_order_release);
-        processing_complete_.store(true, std::memory_order_release);
-        return;
+std::string DPIEngine::diagnosticSnapshot() {
+    std::ostringstream os;
+    os << "reader: read=" << packets_read_.load(std::memory_order_relaxed)
+       << " parse_err=" << parse_errors_.load(std::memory_order_relaxed)
+       << " rejected=" << reader_rejected_.load(std::memory_order_relaxed)
+       << " status=" << static_cast<int>(reader_status_.load(std::memory_order_relaxed))
+       << " stop_requested=" << stop_requested_.load(std::memory_order_relaxed)
+       << " engine_running=" << running_.load(std::memory_order_relaxed) << "\n";
+    if (!lb_manager_ || !worker_manager_) {
+        os << "(not initialized)\n";
+        return os.str();
     }
-    
-    std::cout << "[Reader] Successfully opened PCAP file" << std::endl;
-    if (!writeOutputHeader(reader.getGlobalHeader())) {
-        std::cerr << "[Reader] Error: Failed to write PCAP global header to output" << std::endl;
-        reader_success_.store(false, std::memory_order_release);
-        processing_complete_.store(true, std::memory_order_release);
-        return;
+    for (int i = 0; i < lb_manager_->getNumLBs(); ++i) {
+        LoadBalancer& lb = lb_manager_->getLB(i);
+        const auto st = lb.getStats();
+        os << "lb[" << i << "]: in.size=" << lb.getInputQueue().size()
+           << " in.closed=" << lb.getInputQueue().isClosed()
+           << " running=" << lb.isRunning()
+           << " received=" << st.packets_received << " dispatched=" << st.packets_dispatched
+           << " rejected=" << st.packets_rejected << "\n";
     }
-    
+    for (int j = 0; j < worker_manager_->getNumWorkers(); ++j) {
+        PacketWorker& w = worker_manager_->getWorker(j);
+        const auto st = w.getStats();
+        os << "worker[" << j << "]: in.size=" << w.getInputQueue().size()
+           << " in.closed=" << w.getInputQueue().isClosed()
+           << " running=" << w.isRunning()
+           << " processed=" << st.packets_processed << " out_rejected=" << st.output_rejected;
+        if (static_cast<size_t>(j) < raw_writer_queues_.size()) {
+            os << " | writer_q.size=" << raw_writer_queues_[j]->size()
+               << " writer_q.closed=" << raw_writer_queues_[j]->isClosed();
+        }
+        os << "\n";
+    }
+    os << "writer: handled=" << total_packets_.load(std::memory_order_relaxed)
+       << " forwarded=" << forwarded_packets_.load(std::memory_order_relaxed)
+       << " dropped=" << dropped_packets_.load(std::memory_order_relaxed)
+       << " write_errors=" << write_errors_.load(std::memory_order_relaxed) << "\n";
+    os << "pool: outstanding=" << packet_pool_.getOutstandingCount()
+       << " invalid_releases=" << packet_pool_.getInvalidReleaseCount() << "\n";
+    return os.str();
+}
+
+void DPIEngine::readerThreadFunc() {
+    PcapReader::ReadStatus status = PcapReader::ReadStatus::OK;
     uint32_t ts_sec = 0, ts_usec = 0, incl_len = 0;
-    while (running_.load(std::memory_order_relaxed)) {
-        int32_t block_idx = packet_pool_.acquireBlock();
-        if (block_idx == -1) {
-            std::this_thread::yield();
-            continue; // Natural backpressure if queue or pool is full
+
+    while (!stop_requested_.load(std::memory_order_acquire)) {
+        // Reuse the spare block (left over from a rejected/unread packet)
+        // before taking a new one from the pool.
+        int32_t block_idx = reader_spare_block_;
+        reader_spare_block_ = -1;
+        if (block_idx < 0) {
+            block_idx = packet_pool_.acquireBlock();
+            if (block_idx < 0) {
+                // Pool exhausted: natural backpressure. The writer keeps
+                // releasing blocks, so this cannot wait forever.
+                cpuRelax();
+                std::this_thread::yield();
+                continue;
+            }
         }
-        
-        uint8_t* buf = packet_pool_.getBlockData(block_idx);
-        if (!reader.readNextPacket(buf, 2048, ts_sec, ts_usec, incl_len)) {
-            packet_pool_.releaseBlock(block_idx);
-            break; // EOF
+
+        uint8_t* buf = packet_pool_.getBlockData(static_cast<uint32_t>(block_idx));
+        if (!pcap_reader_.readNextPacket(buf, PacketBufferPool::BlockSize, ts_sec, ts_usec, incl_len)) {
+            reader_spare_block_ = block_idx;
+            status = pcap_reader_.lastStatus();
+            break;
         }
-        
+        bumpCounter(packets_read_);
+
         PacketView view;
-        if (PacketParser::parse(block_idx, buf, incl_len, ts_sec, ts_usec, view)) {
-            LoadBalancer& lb = lb_manager_->getLBForPacket(view.tuple);
-            lb.getInputQueue().blockingPush(view);
-        } else {
-            packet_pool_.releaseBlock(block_idx);
+        if (!PacketParser::parse(static_cast<uint32_t>(block_idx), buf, incl_len, ts_sec, ts_usec, view)) {
+            bumpCounter(parse_errors_);
+            reader_spare_block_ = block_idx; // never entered the pipeline
+            continue;
         }
+
+        LoadBalancer& lb = lb_manager_->getLBForPacket(view.tuple);
+        if (!lb.getInputQueue().blockingPush(view)) {
+            // Only possible if the LB queue was closed by someone else.
+            bumpCounter(reader_rejected_);
+            reader_spare_block_ = block_idx;
+            break;
+        }
+        // Ownership of block_idx now belongs to the load balancer.
     }
+
+    // OK here means the loop ended because of a stop request, not EOF/error.
+    reader_status_.store(status, std::memory_order_relaxed);
+
+    // The reader is the sole producer of every LB input queue.
+    for (int i = 0; i < lb_manager_->getNumLBs(); ++i) {
+        lb_manager_->getLB(i).getInputQueue().close();
+    }
+}
+
+void DPIEngine::handleOutput(const PacketView& view) noexcept {
+    bumpCounter(total_packets_);
+    bumpCounter(total_bytes_, view.total_length);
+
+    if (view.action == PacketAction::DROP) {
+        bumpCounter(dropped_packets_);
+    } else if (!output_file_.is_open()) {
+        // start()-only mode without an output sink: forwarded but discarded.
+        bumpCounter(forwarded_packets_);
+    } else if (writeOutputPacket(view)) {
+        bumpCounter(forwarded_packets_);
+    } else {
+        bumpCounter(write_errors_);
+    }
+
+    // The writer is the single point of release for every pipeline packet.
+    packet_pool_.releaseBlock(view.block_idx);
 }
 
 void DPIEngine::outputThreadFunc() {
+    const size_t num_queues = raw_writer_queues_.size();
+    std::vector<char> done(num_queues, 0); // allocated once, before the loop
+    size_t open_queues = num_queues;
     PacketView view;
-    size_t num_queues = raw_writer_queues_.size();
-    while (running_.load(std::memory_order_relaxed) || !processing_complete_.load(std::memory_order_relaxed)) {
-        bool processed_any = false;
+    SpinBackoff backoff;
+    constexpr int kBatch = 64; // bound per-queue work to keep the scan fair
+
+    while (open_queues > 0) {
+        bool progressed = false;
         for (size_t i = 0; i < num_queues; ++i) {
-            if (raw_writer_queues_[i]->pop(view)) {
-                processed_any = true;
-                total_packets_.fetch_add(1, std::memory_order_relaxed);
-                total_bytes_.fetch_add(view.total_length, std::memory_order_relaxed);
-                
-                if (view.action == PacketAction::FORWARD) {
-                    writeOutputPacket(view);
-                    forwarded_packets_.fetch_add(1, std::memory_order_relaxed);
-                } else {
-                    dropped_packets_.fetch_add(1, std::memory_order_relaxed);
-                }
-                
-                packet_pool_.releaseBlock(view.block_idx);
+            if (done[i]) continue;
+            PacketQueue& q = *raw_writer_queues_[i];
+            int n = 0;
+            while (n < kBatch && q.pop(view)) {
+                handleOutput(view);
+                ++n;
+            }
+            if (n > 0) {
+                progressed = true;
+            } else if (q.drained()) {
+                // Closed by its worker and empty: nothing more can arrive.
+                done[i] = 1;
+                --open_queues;
             }
         }
-        if (!processed_any) {
-            std::this_thread::yield();
-        }
-    }
-    
-    // Drain
-    for (size_t i = 0; i < num_queues; ++i) {
-        while (raw_writer_queues_[i]->pop(view)) {
-            total_packets_.fetch_add(1, std::memory_order_relaxed);
-            total_bytes_.fetch_add(view.total_length, std::memory_order_relaxed);
-            if (view.action == PacketAction::FORWARD) {
-                writeOutputPacket(view);
-                forwarded_packets_.fetch_add(1, std::memory_order_relaxed);
-            } else {
-                dropped_packets_.fetch_add(1, std::memory_order_relaxed);
-            }
-            packet_pool_.releaseBlock(view.block_idx);
+        if (progressed) {
+            backoff.reset();
+        } else {
+            backoff.pause();
         }
     }
 }
@@ -237,17 +394,44 @@ bool DPIEngine::writeOutputHeader(const PcapGlobalHeader& header) {
     return output_file_.good();
 }
 
-void DPIEngine::writeOutputPacket(const PacketView& view) {
-    if (!output_file_.is_open() || !view.buffer) return;
-    
+bool DPIEngine::writeOutputPacket(const PacketView& view) noexcept {
+    if (!output_file_.is_open() || !view.buffer) return false;
+
     PcapPacketHeader header{};
     header.ts_sec = view.ts_sec;
     header.ts_usec = view.ts_usec;
     header.incl_len = static_cast<uint32_t>(view.total_length);
     header.orig_len = static_cast<uint32_t>(view.total_length);
-    
+
     output_file_.write(reinterpret_cast<const char*>(&header), sizeof(PcapPacketHeader));
-    output_file_.write(reinterpret_cast<const char*>(view.buffer), view.total_length);
+    output_file_.write(reinterpret_cast<const char*>(view.buffer), static_cast<std::streamsize>(view.total_length));
+    return output_file_.good();
+}
+
+DPIEngine::PipelineStats DPIEngine::getPipelineStats() const noexcept {
+    PipelineStats s{};
+    s.packets_read = packets_read_.load(std::memory_order_relaxed);
+    s.parse_errors = parse_errors_.load(std::memory_order_relaxed);
+    s.reader_rejected = reader_rejected_.load(std::memory_order_relaxed);
+    s.stage_rejected = 0;
+    if (lb_manager_ && worker_manager_) {
+        for (int i = 0; i < lb_manager_->getNumLBs(); ++i) {
+            s.stage_rejected += lb_manager_->getLB(i).packetsRejected();
+        }
+        for (int j = 0; j < worker_manager_->getNumWorkers(); ++j) {
+            s.stage_rejected += worker_manager_->getWorker(j).getStats().output_rejected;
+        }
+    }
+    s.packets_processed = total_packets_.load(std::memory_order_relaxed);
+    s.bytes_processed = total_bytes_.load(std::memory_order_relaxed);
+    s.packets_forwarded = forwarded_packets_.load(std::memory_order_relaxed);
+    s.packets_dropped = dropped_packets_.load(std::memory_order_relaxed);
+    s.write_errors = write_errors_.load(std::memory_order_relaxed);
+    s.residual_packets = residual_packets_.load(std::memory_order_relaxed);
+    s.buffers_outstanding = packet_pool_.getOutstandingCount();
+    s.invalid_releases = packet_pool_.getInvalidReleaseCount();
+    s.reader_status = reader_status_.load(std::memory_order_relaxed);
+    return s;
 }
 
 void DPIEngine::blockIP(std::string_view ip) { rule_manager_->blockIP(ip); }
@@ -288,13 +472,17 @@ WorkerManager::AggregatedStats DPIEngine::getStats() const noexcept {
 std::string DPIEngine::generateReport() const {
     std::ostringstream ss;
     auto w_stats = getStats();
+    auto p = getPipelineStats();
     ss << "\n========================================\n"
        << "       AEGIS PACKET FRAMEWORK REPORT     \n"
        << "========================================\n"
-       << "  Packets Ingested    : " << total_packets_.load() << "\n"
-       << "  Bytes Processed     : " << total_bytes_.load() << "\n"
-       << "  Packets Forwarded   : " << forwarded_packets_.load() << "\n"
-       << "  Packets Dropped     : " << dropped_packets_.load() << "\n"
+       << "  Packets Read        : " << p.packets_read << "\n"
+       << "  Parse Errors        : " << p.parse_errors << "\n"
+       << "  Packets Processed   : " << p.packets_processed << "\n"
+       << "  Bytes Processed     : " << p.bytes_processed << "\n"
+       << "  Packets Forwarded   : " << p.packets_forwarded << "\n"
+       << "  Packets Dropped     : " << p.packets_dropped << "\n"
+       << "  Write Errors        : " << p.write_errors << "\n"
        << "  Active Connections  : " << w_stats.total_connections << "\n"
        << "========================================\n";
     if (global_conn_table_) {

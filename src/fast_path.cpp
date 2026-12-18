@@ -3,31 +3,42 @@
 #include "sni_extractor.h"
 #include "packet_parser.h"
 #include <algorithm>
+#include <stdexcept>
 
 namespace Aegis {
 
 PacketWorker::PacketWorker(int worker_id,
                            RuleManager* rule_manager,
-                           LockFreeSPSCQueue<PacketView, 8192>* output_queue)
+                           PacketQueue* output_queue)
     : worker_id_(worker_id),
       output_queue_(output_queue),
       conn_tracker_(worker_id),
-      rule_manager_(rule_manager) {}
+      rule_manager_(rule_manager),
+      rule_reader_(rule_manager) {}
 
 PacketWorker::~PacketWorker() {
     stop();
 }
 
 void PacketWorker::start() {
-    if (running_.load(std::memory_order_acquire)) return;
+    if (started_) return; // single-use lifecycle
+    started_ = true;
     running_.store(true, std::memory_order_release);
-    thread_ = std::thread(&PacketWorker::run, this);
+    try {
+        thread_ = std::thread(&PacketWorker::run, this);
+    } catch (...) {
+        running_.store(false, std::memory_order_release); // never ran
+        throw;
+    }
 }
 
 void PacketWorker::stop() {
-    if (!running_.load(std::memory_order_acquire)) return;
-    running_.store(false, std::memory_order_release);
-    input_queue_.shutdown();
+    // Graceful: closing the input lets run() drain what is already queued.
+    input_queue_.close();
+    join();
+}
+
+void PacketWorker::join() {
     if (thread_.joinable()) {
         thread_.join();
     }
@@ -35,25 +46,30 @@ void PacketWorker::stop() {
 
 void PacketWorker::run() {
     PacketView view;
-    while (running_.load(std::memory_order_relaxed)) {
-        if (input_queue_.pop(view)) {
-            packets_processed_.fetch_add(1, std::memory_order_relaxed);
-            
-            PacketAction action = processPacket(view);
-            view.action = action;
-            
-            if (action == PacketAction::DROP) {
-                packets_dropped_.fetch_add(1, std::memory_order_relaxed);
-            } else {
-                packets_forwarded_.fetch_add(1, std::memory_order_relaxed);
-            }
-            
-            // Forward to Output Writer using blocking SPSC push for backpressure
-            output_queue_->blockingPush(view);
+    // blockingPop returns false only once the input is closed AND drained, so
+    // no accepted packet is abandoned during shutdown.
+    while (input_queue_.blockingPop(view)) {
+        bumpCounter(packets_processed_);
+
+        const PacketAction action = processPacket(view);
+        view.action = action;
+
+        if (action == PacketAction::DROP) {
+            bumpCounter(packets_dropped_);
         } else {
-            std::this_thread::yield();
+            bumpCounter(packets_forwarded_);
+        }
+
+        // Ownership of the packet block moves to the output writer for both
+        // FORWARD and DROP; the writer is the only stage that releases blocks.
+        if (!output_queue_->blockingPush(view)) {
+            bumpCounter(output_rejected_);
         }
     }
+    // This worker is the sole producer of its output queue: closing it here
+    // tells the writer that no further packet can arrive from this worker.
+    output_queue_->close();
+    running_.store(false, std::memory_order_release);
 }
 
 PacketAction PacketWorker::processPacket(PacketView& view) noexcept {
@@ -91,21 +107,15 @@ PacketAction PacketWorker::processPacket(PacketView& view) noexcept {
         inspectPayload(view, conn);
     }
 
-    // Apply rule manager blocking rules
-    if (rule_manager_) {
-        // Query DNS name or SNI representation
-        std::string_view domain_to_check(conn->sni, conn->sni_len);
-        
-        // Convert string_view to string for matching in current rule_manager
-        std::string domain_str(domain_to_check);
-        auto reason = rule_manager_->shouldBlock(
-            view.ip.src_ip,
-            view.has_tcp ? view.tcp.dest_port : (view.has_udp ? view.udp.dest_port : 0),
-            conn->app_type,
-            domain_str
-        );
-        
-        if (reason.has_value()) {
+    // Apply blocking rules. A blocked connection is sticky (DROP), so the
+    // lookup is skipped once the decision has been made.
+    if (rule_manager_ && conn->action != PacketAction::DROP) {
+        // Zero-copy: the SNI/host lives in the connection entry, no temporary
+        // std::string is constructed.
+        const std::string_view domain(conn->sni, conn->sni_len);
+        const uint16_t dst_port = view.has_tcp ? view.tcp.dest_port
+                                               : (view.has_udp ? view.udp.dest_port : 0);
+        if (rule_reader_.check(view.ip.src_ip, dst_port, conn->app_type, domain).has_value()) {
             conn_tracker_.blockConnection(conn);
         }
     }
@@ -126,7 +136,7 @@ void PacketWorker::inspectPayload(PacketView& view, Connection* conn) noexcept {
             std::string_view sni = SNIExtractor::extract(payload_data, length);
             if (!sni.empty()) {
                 conn_tracker_.classifyConnection(conn, AppType::HTTPS, sni);
-                sni_extractions_.fetch_add(1, std::memory_order_relaxed);
+                bumpCounter(sni_extractions_);
             }
             return;
         }
@@ -158,11 +168,15 @@ PacketWorker::WorkerStats PacketWorker::getStats() const noexcept {
     stats.packets_dropped = packets_dropped_.load(std::memory_order_relaxed);
     stats.connections_tracked = conn_tracker_.getActiveCount();
     stats.sni_extractions = sni_extractions_.load(std::memory_order_relaxed);
+    stats.output_rejected = output_rejected_.load(std::memory_order_relaxed);
     return stats;
 }
 
 WorkerManager::WorkerManager(int num_workers, RuleManager* rule_manager,
-                             std::vector<LockFreeSPSCQueue<PacketView, 8192>*> output_queues) {
+                             std::vector<PacketQueue*> output_queues) {
+    if (num_workers < 1 || output_queues.size() != static_cast<size_t>(num_workers)) {
+        throw std::invalid_argument("WorkerManager: need exactly one output queue per worker");
+    }
     workers_.reserve(num_workers);
     for (int i = 0; i < num_workers; ++i) {
         workers_.push_back(std::make_unique<PacketWorker>(i, rule_manager, output_queues[i]));
@@ -181,8 +195,14 @@ void WorkerManager::stopAll() {
     }
 }
 
-std::vector<LockFreeSPSCQueue<PacketView, 8192>*> WorkerManager::getQueuePtrs() noexcept {
-    std::vector<LockFreeSPSCQueue<PacketView, 8192>*> ptrs;
+void WorkerManager::joinAll() {
+    for (auto& w : workers_) {
+        w->join();
+    }
+}
+
+std::vector<PacketQueue*> WorkerManager::getQueuePtrs() noexcept {
+    std::vector<PacketQueue*> ptrs;
     ptrs.reserve(workers_.size());
     for (auto& w : workers_) {
         ptrs.push_back(&w->getInputQueue());

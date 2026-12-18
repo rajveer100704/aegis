@@ -22,3 +22,8 @@ We will establish dedicated Single-Producer Single-Consumer (SPSC) queues from e
 ## Consequences
 * **Positive:** Worker threads never experience contention when forwarding packets, resulting in predictable p99 processing latencies.
 * **Negative:** Polling multiple queues increases CPU utilization on the Writer thread, but is appropriate for dedicated low-latency hardware.
+
+## Implementation Status (2026-12 audit)
+* The writer also carries DROP packets (it counts them without writing them) and is the single point of buffer release.
+* Termination is decided per queue: the writer exits only when **every** worker queue is closed by its worker **and** drained. It cannot exit while a worker can still publish output.
+* Polling uses a batch of up to 64 packets per queue per pass and a bounded `pause` → `yield` backoff when idle. Global output order is therefore interleaved; per-flow order is preserved.

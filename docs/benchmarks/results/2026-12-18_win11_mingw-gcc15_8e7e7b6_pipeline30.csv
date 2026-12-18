@@ -1,0 +1,3 @@
+name,unit,ok,successful_repetitions,min,median,mean,stddev,ci95_low,ci95_high,p50_ns,p99_ns,git_sha,timestamp_utc,cpu_model,compiler,build_type
+pcap_read_parse_only,packets/s,true,30,2.33783e+06,2.52736e+06,2.52352e+06,59815.4,2.50119e+06,2.54586e+06,,,8e7e7b67483a3a60cfa6842fd304bf4621763218,2026-12-18T12:06:55Z,AMD Ryzen 5 7530U with Radeon Graphics,gcc 15.2.0 (MinGW-w64),Release
+pipeline_end_to_end,packets/s,true,30,10300.1,200367,340194,384119,196778,483611,,,8e7e7b67483a3a60cfa6842fd304bf4621763218,2026-12-18T12:06:55Z,AMD Ryzen 5 7530U with Radeon Graphics,gcc 15.2.0 (MinGW-w64),Release

@@ -27,7 +27,7 @@ The latency profiles of each operation will be captured incrementally during opt
 
 ### 2.1 Eliminate Heap Allocations (`malloc` / `new`)
 * **Problem:** Standard memory allocators take locks and perform complex search routines, causing unpredictable latencies (p99 latency spikes of up to milliseconds).
-* **Solution:** Aegis bans `new` and `malloc` on the data path. All memory (flows, packets, queues) is pre-allocated at startup. Pools are implemented as simple array-backed structures.
+* **Solution:** Aegis keeps `new`/`malloc` off the per-packet worker path. Flows, packet blocks and queue rings are pre-allocated at initialisation. The guarantee is scoped and measured; see `06_MEMORY_ARCHITECTURE.md` §5 for exactly which paths are allocation-free and which still allocate (start-up, rule updates, reporting, diagnostics).
 
 ### 2.2 Cache Locality and Prefetching
 * **Flow Entries:** To maximize L1/L2 cache hits, the flow entry struct is compact (under 128 bytes) and padded to 64 bytes.

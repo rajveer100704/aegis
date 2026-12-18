@@ -1,5 +1,11 @@
 # Product Requirements Document (PRD): Aegis Packet Engine
 
+> **Status note (2026-12):** this document lists *goals and targets*, not
+> implemented capabilities. Live capture, TCP reassembly, IPv6 and multi-gigabit
+> ingestion are not implemented, and no production deployment has been
+> validated. See the README and `AUDIT_2026-12_LIFECYCLE.md` for what exists
+> and how it was tested.
+
 ## 1. Executive Summary
 Aegis is a high-performance, low-latency, stateful network packet processing and Deep Packet Inspection (DPI) engine. It is designed to run on multi-core systems, ingest packets at multi-gigabit rates, track flows, reassemble TCP streams, classify application-level protocols, evaluate blocking rules, and output filtered traffic with minimal overhead.
 

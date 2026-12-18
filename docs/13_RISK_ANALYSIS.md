@@ -17,6 +17,6 @@ Low-latency systems development requires identifying potential engineering bottl
 ---
 
 ## 2. Known Limitations
-1. **Dynamic Scaling:** The thread count, queue sizes, and memory pools are fixed at startup and cannot be scaled dynamically without restarting the engine. This is a deliberate design choice to maintain zero allocation and lock-freedom during runtime.
+1. **Dynamic Scaling:** The thread count, queue sizes, and memory pools are fixed at startup and cannot be scaled dynamically without restarting the engine. This is a deliberate design choice to keep the per-packet path free of heap allocation and locks.
 2. **TCP State Depth:** Stream reassembly only supports standard reassembly of handshake records. We do not reassemble full multi-megabyte streams to avoid unbounded memory allocations.
 3. **Hardware offloads:** Aegis does not implement NIC hardware offloads (e.g. RSS - Receive Side Scaling) in this user space simulation, but models it via the Load Balancer thread.

@@ -159,6 +159,6 @@ Designed to illustrate basic protocol parsing and flow lookup without thread con
 ### B. High-Performance Multi-Threaded Mode (Aegis Core)
 Optimized for high-throughput, low-latency execution:
 1.  **Ingestion Core**: PCAP Reader thread reads packets directly into pre-allocated memory slots in the `PacketBufferPool` and pushes a lightweight `PacketView` descriptor.
-2.  **Load Balancers**: Distribute `PacketViews` to target workers using a 5-tuple consistent hash ring.
-3.  **Worker Cores**: Each worker thread polls its own lock-free SPSC queue, updates its local `ConnectionTracker` flow states, checks RCU-managed rules, and routes permitted packets to its worker-to-writer SPSC queue.
-4.  **Polling Output Writer**: Scans all worker-to-writer queues in a lock-free round-robin loop, writes permitted frames to disk, and releases memory block indices back to the pool.
+2.  **Load Balancers**: Distribute `PacketViews` to workers using a direction-independent 5-tuple hash (both directions of a connection reach the same worker).
+3.  **Worker Cores**: Each worker thread pops from its own lock-free SPSC queue, updates its local `ConnectionTracker`, checks the copy-on-write rules through its `RuleReader`, and pushes **every** packet (marked FORWARD or DROP) to its worker-to-writer SPSC queue.
+4.  **Polling Output Writer**: Polls all worker-to-writer queues round-robin, writes FORWARD frames, counts DROP frames, and releases every block back to the pool (the single release point).
