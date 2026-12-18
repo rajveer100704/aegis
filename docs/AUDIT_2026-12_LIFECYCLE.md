@@ -161,9 +161,12 @@ Resolution (smallest correct design; no fence added to the Release fast path):
   feeding document it.
 * `cancel()` is the third-thread abort. A racing push may strand an element,
   which is never destroyed and is reclaimed by `pop()` after joining.
-* `AEGIS_QUEUE_CONTRACT_CHECKS` (forced on in sanitizer builds) is a Dekker
-  pairing that reports every overlapping `close()`. It is tested
-  deterministically.
+* `AEGIS_QUEUE_CONTRACT_CHECKS` (forced on in sanitizer builds) reports every
+  overlapping `close()`. It is tested deterministically and by a racing
+  property test. The first version, a Dekker-style in-flight flag, could miss
+  an overlap whose push published and cleared its flag between `close()`'s
+  store and its load. It was replaced by read-modify-writes on a single word
+  after the PR #1 review (see §7).
 * `processFile()` now also fails on `stage_rejected`, `buffers_outstanding`
   or `invalid_releases` being non-zero, so a stranded block can never be
   reported as success.

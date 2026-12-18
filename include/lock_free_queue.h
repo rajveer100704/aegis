@@ -102,7 +102,7 @@ inline std::atomic<QueueContractHandler>& queueContractHandler() noexcept {
 //     (or otherwise synchronised with) the producer. Calling close() while a
 //     push may be in progress is a contract violation; checked builds
 //     (AEGIS_QUEUE_CONTRACT_CHECKS) report every close() that overlaps an
-//     in-progress push.
+//     in-progress push (see close() for why the check is complete).
 //   * Why the precondition is necessary: a producer can pass the "closed?"
 //     check, be preempted, and publish its element only after the consumer
 //     has seen `closed` and found the queue empty. No memory ordering
@@ -170,15 +170,27 @@ public:
     // producer's last push (see class comment).
     void close() noexcept {
 #if defined(AEGIS_QUEUE_CONTRACT_CHECKS)
-        // Dekker pairing with emplaceImpl(): with both sides seq_cst, either
-        // the producer sees `closed` (and fails its push) or this load sees
-        // the producer's in-flight flag. An overlap cannot go unreported.
-        closed_.store(true, std::memory_order_seq_cst);
-        if (producer_.in_flight.load(std::memory_order_seq_cst)) {
+        // Every push brackets itself with two RMWs on contract_ (set, then
+        // clear kInFlight), and close() performs one RMW setting kClosing
+        // BEFORE it stores closed_. RMWs on one object are totally ordered
+        // and each reads the value immediately before it, so exactly one of
+        // the following holds for any push:
+        //   * close's RMW precedes the push's set: the push reads kClosing
+        //     and fails (nothing is published);
+        //   * it falls between set and clear: it reads kInFlight -> reported;
+        //   * it follows the clear: it reads (synchronises with) the clear,
+        //     so the publication happens-before the closed_ store below and
+        //     a consumer that sees `closed` also sees the element.
+        // A separate in-flight flag plus a load in close() is NOT enough:
+        // the producer can publish and clear its flag between close's store
+        // and its load, stranding the element unreported.
+        const unsigned prev = contract_.fetch_or(kClosing, std::memory_order_acq_rel);
+        if (prev & kInFlight) {
             queueContractHandler().load()(
                 "close() overlapped an in-progress push; close() must happen-after "
                 "the producer's last push (use cancel() to abort)");
         }
+        closed_.store(true, std::memory_order_release);
 #else
         closed_.store(true, std::memory_order_release);
 #endif
@@ -260,14 +272,16 @@ private:
     template <typename U>
     bool emplaceImpl(U&& item) noexcept(std::is_nothrow_assignable<T&, U&&>::value) {
 #if defined(AEGIS_QUEUE_CONTRACT_CHECKS)
+        // See close(): the set/clear RMWs bracket the whole push, including
+        // the element assignment and the publication of write_idx.
         struct InFlight {
-            std::atomic<bool>& flag;
-            explicit InFlight(std::atomic<bool>& f) noexcept : flag(f) {
-                flag.store(true, std::memory_order_seq_cst);
-            }
-            ~InFlight() { flag.store(false, std::memory_order_release); }
-        } in_flight_guard(producer_.in_flight);
-        if (closed_.load(std::memory_order_seq_cst)) {
+            std::atomic<unsigned>& word;
+            unsigned prev;
+            explicit InFlight(std::atomic<unsigned>& w) noexcept
+                : word(w), prev(w.fetch_or(kInFlight, std::memory_order_acq_rel)) {}
+            ~InFlight() { word.fetch_and(~kInFlight, std::memory_order_release); }
+        } in_flight_guard(contract_);
+        if ((in_flight_guard.prev & kClosing) || closed_.load(std::memory_order_acquire)) {
             return false;
         }
 #else
@@ -306,9 +320,6 @@ private:
     struct alignas(kCacheLine) ProducerState {
         std::atomic<size_t> write_idx{0};
         size_t cached_read = 0;
-#if defined(AEGIS_QUEUE_CONTRACT_CHECKS)
-        std::atomic<bool> in_flight{false}; // a push is between its closed-check and publish
-#endif
     };
     // Consumer-owned line.
     struct alignas(kCacheLine) ConsumerState {
@@ -321,6 +332,13 @@ private:
     alignas(kCacheLine) std::atomic<bool> closed_{false};
     ProducerState producer_;
     ConsumerState consumer_;
+#if defined(AEGIS_QUEUE_CONTRACT_CHECKS)
+    // Checked builds only: kInFlight while a push runs, kClosing once close()
+    // has begun. Written by both the producer and the closing thread.
+    static constexpr unsigned kInFlight = 1u;
+    static constexpr unsigned kClosing = 2u;
+    alignas(kCacheLine) std::atomic<unsigned> contract_{0};
+#endif
 };
 
 } // namespace Aegis

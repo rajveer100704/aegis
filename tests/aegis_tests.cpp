@@ -469,6 +469,51 @@ void testQueueCloseContract() {
 #endif
 }
 
+// Regression (PR #1 review): the checked close() must never miss an overlap.
+// A third thread races close() against a push and a consumer; the property
+// checked on every round is the one the contract check exists for:
+//   an element that is stranded (published after the consumer returned
+//   false) implies a reported violation.
+// The earlier flag+load check violated this when the producer published and
+// cleared its flag between close()'s store and its load; against that code
+// this test failed in 3 of 3 runs (Windows, MinGW GCC 15, checked build).
+void testQueueCloseContractCheckComplete() {
+#if defined(AEGIS_QUEUE_CONTRACT_CHECKS)
+    const int rounds = static_cast<int>(scaled(20000, 3000));
+    std::cout << "[Test] SPSC checked close(): stranded element implies reported violation, "
+              << rounds << " racing rounds..." << std::endl;
+    auto previous = queueContractHandler().exchange(&recordQueueViolation);
+    int reported = 0, stranded = 0, delivered_total = 0;
+    for (int i = 0; i < rounds; ++i) {
+        LockFreeSPSCQueue<uint32_t, 4> q;
+        std::atomic<int> ready{0};
+        auto barrier = [&] { ready.fetch_add(1); while (ready.load() < 3) cpuRelax(); };
+        const int before = g_queue_violations.load();
+        bool pushed = false;
+        int delivered = 0;
+        std::thread producer([&] { barrier(); pushed = q.tryPush(static_cast<uint32_t>(i)); });
+        std::thread closer([&] { barrier(); for (int k = 0; k < (i % 8); ++k) cpuRelax(); q.close(); });
+        std::thread consumer([&] { barrier(); uint32_t v; while (q.blockingPop(v)) ++delivered; });
+        producer.join(); closer.join(); consumer.join();
+        uint32_t v;
+        int left = 0;
+        while (q.tryPop(v)) ++left;
+        const bool violated = g_queue_violations.load() != before;
+        AEGIS_ASSERT_EQ(delivered + left, pushed ? 1 : 0);   // never lost or duplicated
+        if (left > 0) AEGIS_ASSERT(violated);                  // stranded => reported
+        reported += violated ? 1 : 0;
+        stranded += left;
+        delivered_total += delivered;
+    }
+    queueContractHandler().store(previous);
+    std::cout << "  rounds with reported overlap: " << reported << ", stranded elements: " << stranded
+              << " (all reported), delivered: " << delivered_total << std::endl;
+#else
+    std::cout << "[Test] SPSC checked close() completeness: skipped "
+                 "(AEGIS_QUEUE_CONTRACT_CHECKS off)" << std::endl;
+#endif
+}
+
 void testQueueCancelAccounting() {
     const int rounds = static_cast<int>(scaled(300, 60));
     std::cout << "[Test] SPSC queue cancel() never loses or duplicates, " << rounds << " rounds..." << std::endl;
@@ -1500,7 +1545,7 @@ int main(int argc, char** argv) {
         {"queue", {testLockFreeQueueBasic, testQueueCapacityBoundaries, testQueueWraparound,
                    testQueueMoveOnlyOwnership, testQueueCloseEmpty, testQueueCloseNonEmptyDrains,
                    testQueueBlockingPopUnblocksOnClose, testQueueBlockingPushUnblocksOnCancel,
-                   testQueueCloseContract, testQueueCancelAccounting,
+                   testQueueCloseContract, testQueueCloseContractCheckComplete, testQueueCancelAccounting,
                    testLockFreeQueueConcurrency, testQueueCloseRaceNoLoss}},
         {"pool", {testPacketPoolBasic, testPacketPoolMisuseDetection, testPacketPoolExhaustion,
                   testPacketPoolCrossThread}},
