@@ -73,9 +73,21 @@ allocation in `ConnectionTracker` and the parsers.
 
 ## 5. Validation summary
 
-See 09_BENCHMARK.md for measured numbers and README "Testing" for the commands.
-Release (Windows MinGW and Linux GCC), ASan+UBSan (Linux GCC 11) and TSan
-(Linux GCC 11) all pass the 9 test groups plus the benchmark smoke test.
+Final validation of the code at `8a53661` (32 test functions in 9 CTest
+groups, plus the benchmark smoke test). Commands are in the README; measured
+benchmark numbers are in 09_BENCHMARK.md.
+
+| Platform / build | Result | Sanitizer reports | Contract checks |
+|---|---|---|---|
+| Windows 11, MinGW GCC 15.2, Release `-O3 -march=native` | 10/10 CTest | n/a | off |
+| Windows, Release with `AEGIS_QUEUE_CONTRACT_CHECKS=ON` | 32/32 test functions | n/a | on, 0 violations |
+| WSL2 Ubuntu 22.04, GCC 11.4, Release | 10/10 CTest (30 s) | n/a | off |
+| Linux ASan+UBSan (`-j1`) | 10/10 CTest (42 s) | 0 | on, 0 violations |
+| Linux TSan (`-j1`, `setarch -R`) | 10/10 CTest (228 s; engine 160 s) | 0 | on, 0 violations |
+| MSVC | not run locally (CI only) | — | — |
+
+The TSan stall seen once at `87457a4` is discussed in §6. It did not recur,
+and its root cause is undetermined.
 
 ## 6. Follow-up: TSan stall investigation and close contract
 
