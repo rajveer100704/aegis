@@ -149,7 +149,15 @@ ctest --test-dir build -C Release --output-on-failure
 # or a single group: build/aegis_tests queue|pool|parser|tracker|rules|dispatch|worker|engine|alloc
 ```
 
-The suite has 32 test functions in 9 CTest groups (plus a benchmark smoke test). They cover queue close/cancel/drain semantics and a 10-million-item concurrent transfer, pool misuse detection, end-to-end runs over a synthetic corpus whose per-packet outcome is known (6 LB×worker topologies, checked for no loss, no duplicates and no unexpected packets), backpressure beyond queue capacity, missing/corrupt/truncated input, `stop()` during ingestion, repeated runs, and zero allocations on the hot path.
+The suite has 38 test functions in 9 CTest groups, plus three benchmark CTests: a smoke test and two affinity regression tests. They cover:
+
+* queue close/cancel/drain semantics, a 10-million-item concurrent transfer, and a racing check that every `close()` overlapping a push is reported;
+* pool misuse detection;
+* end-to-end runs over a synthetic corpus whose per-packet outcome is known (6 LB×worker topologies, checked for no loss, no duplicates and no unexpected packets);
+* backpressure beyond queue capacity;
+* missing, corrupt, truncated and unreadable input, and input that is also the output;
+* `stop()` during ingestion, repeated runs, `initialize()` retry, and cleanup after a thread-creation failure at every start-up step;
+* zero allocations on the hot path.
 
 ### Sanitizer builds
 

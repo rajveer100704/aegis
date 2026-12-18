@@ -200,3 +200,49 @@ identical snapshots that show the unclosed LB input.
   timeout under TSan should be read together with the watchdog output, not
   taken as a deadlock by default.
 
+## 7. PR #1 review findings (Proofline)
+
+The automated review of PR #1 at `5d0ab70` raised 8 distinct findings,
+posted as 10 comments; two were duplicates. Each was checked against the
+code. All 8 are valid, and none was rejected. Each one was reproduced (or,
+for #4, shown through the production classification code) before it was
+fixed, and has its own commit and regression test.
+
+| # | Finding | Reproduction before the fix | Fix | Regression test | Commit |
+|---|---|---|---|---|---|
+| 1 | `initialize()` retry after a rules-file failure throws | Retry threw `std::invalid_argument` (writer queues appended twice) | Load rules before creating any pipeline object | `testEngineInitializeRetryAfterRulesFailure` | `24ea907` |
+| 2 | Checked `close()` can miss an overlapping push | Interleaving: producer publishes and clears its flag between `close()`'s store and load. The property test failed 3/3 runs against the old header | One atomic word updated only by RMWs (in-flight / closing bits); release builds unchanged | `testQueueCloseContractCheckComplete` | `428cf4a` |
+| 3 | Whitespace-padded port/CIDR rules silently dropped | `"  8080"` not blocked (v1.0's `std::stoi` accepted it) | Trim ASCII whitespace; non-numeric still rejected | `testRulesWhitespacePaddedPortAndCidr` | `35c3ea4` |
+| 4 | Zero-byte PCAP I/O error reported as EOF | `!good() && gcount()==0` with `badbit` set was classified as `END_OF_FILE`. On libstdc++ this also covers mid-header errors (`gcount()` stays 0 when the streambuf throws) | `ReadStatus::IO_ERROR`; `classifyFailedRead()` | `testPcapReadFailureClassification` (real `std::istream` with a throwing streambuf) | `4f77da7` |
+| 5 | Benchmark data race on `g_pin.description` | TSan (GCC 11.4) data race 3/3 runs with `--pin 4000,4000` | Mutex around the description | CTest `aegis.benchmark_pin_failure` | `72bb57f` |
+| 6 | Pipeline threads inherit the main thread's `--pin` mask (Linux) | With the restore disabled: "restricted CPU affinity (1 of 4 CPUs)" | Save and restore the main thread's affinity before the pipeline benchmark; self-check | CTest `aegis.benchmark_pipeline_after_pin` | `3478064` |
+| 7 | Partial thread start-up hangs engine cleanup | Destructor hung after a failure injected at allocation #3 (a worker thread) | Cancel all queues, join started stages, FINISHED, rethrow | `testEnginePartialStartupFailureCleanup` (`std::bad_alloc` injected at every start-up allocation) | `4931e78` |
+| 8 | Identical input/output paths truncate the capture | `processFile(x, x)` returned **true** and overwrote the input | Reject `std::filesystem::equivalent` paths before truncating | `testEngineRejectsSameInputAndOutput` (identical path and `dir/./name` alias) | `7d60426` |
+
+Notes:
+
+* #2 corrects the claim in §6.4 that the first contract check was complete.
+  Release builds never had the check, so the pipeline's behaviour is
+  unchanged; every pipeline `close()` already satisfies the precondition.
+* #4 was not reproduced with a real disk error, which cannot be injected
+  portably into `std::ifstream`. The test drives the same classification code
+  through a `std::istream` whose buffer throws, which sets `badbit` exactly as
+  a failed device read does.
+* #5 and #6 affect only the benchmark harness with `--pin`. The published
+  results in `docs/benchmarks/results/` were run without `--pin`, so they are
+  unaffected.
+* #7's test needs the replaced `operator new` and is skipped in sanitizer
+  builds; it runs in Release and checked builds on every platform.
+
+Test count after these fixes: 38 test functions in 9 CTest groups, plus 3
+benchmark CTests.
+
+Validation of the fixes at `7d60426` (local; the clang and MSVC jobs run in CI):
+
+| Platform / build | Result | Sanitizer reports | Contract violations |
+|---|---|---|---|
+| Windows 11, MinGW GCC 15.2, Release | 12/12 CTest; 38/38 test functions; 0 build warnings | n/a | off |
+| Windows, Release with `AEGIS_QUEUE_CONTRACT_CHECKS=ON` | 12/12 CTest; 38/38 test functions | n/a | 0 unexpected |
+| WSL2 Ubuntu 22.04, GCC 11.4, Release | 12/12 CTest (40 s) | n/a | off |
+| Linux ASan+UBSan (`-j1`) | 12/12 CTest (39 s) | 0 | 0 |
+| Linux TSan (`-j1`, `setarch -R`) | 12/12 CTest (335 s; engine 248 s) | 0 | 0 |
