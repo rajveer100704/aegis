@@ -1,14 +1,17 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <thread>
@@ -49,6 +52,100 @@
 
 using namespace Aegis;
 using namespace AegisTest;
+
+// ============================================================================
+// Stall watchdog (diagnostics only; never alters test outcomes unless the
+// process makes no forward progress). Enabled by AEGIS_TEST_WATCHDOG_SEC.
+// ============================================================================
+namespace Watchdog {
+std::mutex mu;                 // guards `engine` and `label`
+DPIEngine* engine = nullptr;   // engine currently running, if any
+std::string label;             // current test
+std::atomic<uint64_t> progress{0};
+std::mutex stop_mu;
+std::condition_variable stop_cv;
+bool stop_flag = false;
+
+void setLabel(const std::string& l) {
+    std::lock_guard<std::mutex> lock(mu);
+    label = l;
+    progress.fetch_add(1);
+}
+
+// Registers an initialized engine for the duration of a scope.
+struct EngineScope {
+    explicit EngineScope(DPIEngine& e) { std::lock_guard<std::mutex> lock(mu); engine = &e; }
+    ~EngineScope() {
+        std::lock_guard<std::mutex> lock(mu);
+        engine = nullptr;
+        progress.fetch_add(1);
+    }
+};
+
+std::string memoryInfo() {
+    std::string out;
+#if defined(__linux__)
+    auto grab = [&](const char* file, std::initializer_list<const char*> keys) {
+        std::ifstream f(file);
+        std::string line;
+        while (std::getline(f, line)) {
+            for (const char* k : keys) {
+                if (line.rfind(k, 0) == 0) out += "  " + std::string(file) + " " + line + "\n";
+            }
+        }
+    };
+    grab("/proc/self/status", {"VmRSS", "VmHWM", "VmSwap", "Threads"});
+    grab("/proc/meminfo", {"MemAvailable", "SwapTotal", "SwapFree"});
+    grab("/proc/loadavg", {""});
+#else
+    out = "  (memory info only collected on Linux)\n";
+#endif
+    return out;
+}
+
+std::string snapshot() { // caller holds mu
+    return engine ? engine->diagnosticSnapshot() : std::string("(no engine registered)\n");
+}
+
+void run(int limit_sec) {
+    uint64_t last = progress.load();
+    auto last_change = std::chrono::steady_clock::now();
+    std::unique_lock<std::mutex> stop_lock(stop_mu);
+    while (!stop_cv.wait_for(stop_lock, std::chrono::seconds(1), [] { return stop_flag; })) {
+        const uint64_t now_progress = progress.load();
+        const auto now = std::chrono::steady_clock::now();
+        if (now_progress != last) {
+            last = now_progress;
+            last_change = now;
+            continue;
+        }
+        if (now - last_change < std::chrono::seconds(limit_sec)) continue;
+
+        std::string first, second, current;
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            current = label;
+            first = snapshot();
+        }
+        std::cerr << "\n[watchdog] no test/run completed for " << limit_sec << " s in: " << current
+                  << "\n[watchdog] snapshot 1:\n" << first << memoryInfo();
+        if (stop_cv.wait_for(stop_lock, std::chrono::seconds(10), [] { return stop_flag; })) return;
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            second = snapshot();
+        }
+        std::cerr << "[watchdog] snapshot 2 (+10 s):\n" << second << memoryInfo();
+        if (progress.load() != last || second != first) {
+            std::cerr << "[watchdog] pipeline state is changing: slow, not stalled; continuing" << std::endl;
+            last = progress.load();
+            last_change = std::chrono::steady_clock::now();
+            continue;
+        }
+        std::cerr << "[watchdog] no forward progress between snapshots: aborting" << std::endl;
+        std::abort();
+    }
+}
+} // namespace Watchdog
 
 #if defined(AEGIS_SANITIZER_BUILD)
 constexpr bool kSanitizer = true;
@@ -229,20 +326,150 @@ void testQueueBlockingPopUnblocksOnClose() {
     AEGIS_ASSERT(result.load() == 0);
 }
 
-void testQueueBlockingPushUnblocksOnClose() {
-    std::cout << "[Test] SPSC queue blockingPush unblocks on close..." << std::endl;
+void testQueueBlockingPushUnblocksOnCancel() {
+    std::cout << "[Test] SPSC queue blockingPush unblocks on cancel..." << std::endl;
     LockFreeSPSCQueue<int, 2> q;
     AEGIS_ASSERT(q.push(1) && q.push(2));
     std::atomic<int> result{-1};
     std::thread producer([&] { result.store(q.blockingPush(3) ? 1 : 0); });
+    // The sleep only makes it likely that the producer is already waiting;
+    // the assertions hold regardless of interleaving (the queue stays full).
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    q.close(); // cancellation of a producer waiting for capacity
+    q.cancel(); // third-thread abort of a producer waiting for capacity
     producer.join();
     AEGIS_ASSERT(result.load() == 0);
     int v = 0;
     AEGIS_ASSERT(q.blockingPop(v) && v == 1);
     AEGIS_ASSERT(q.blockingPop(v) && v == 2);
     AEGIS_ASSERT(!q.blockingPop(v));
+}
+
+#if defined(AEGIS_QUEUE_CONTRACT_CHECKS)
+namespace {
+std::atomic<int> g_queue_violations{0};
+void recordQueueViolation(const char*) { g_queue_violations.fetch_add(1); }
+
+// Element whose assignment calls close() on the queue it is being pushed into:
+// a deterministic way to place a close() inside an in-progress push.
+struct CloseDuringAssign {
+    LockFreeSPSCQueue<CloseDuringAssign, 4>* target = nullptr;
+    bool use_cancel = false;
+    int value = 0;
+    CloseDuringAssign& operator=(const CloseDuringAssign& o) {
+        if (o.target) {
+            if (o.use_cancel) o.target->cancel(); else o.target->close();
+        }
+        target = nullptr;
+        use_cancel = false;
+        value = o.value;
+        return *this;
+    }
+};
+} // namespace
+#endif
+
+void testQueueCloseContract() {
+    std::cout << "[Test] SPSC queue close() contract..." << std::endl;
+    {   // Producer-side close: everything delivered, completion is final.
+        LockFreeSPSCQueue<std::unique_ptr<int>, 4> q;
+        AEGIS_ASSERT(q.push(std::make_unique<int>(1)) && q.push(std::make_unique<int>(2)));
+        q.close();
+        auto rejected = std::make_unique<int>(3);
+        AEGIS_ASSERT(!q.push(std::move(rejected)));
+        AEGIS_ASSERT(rejected && *rejected == 3); // failed push leaves the argument intact
+        AEGIS_ASSERT(!q.blockingPush(std::move(rejected)));
+        AEGIS_ASSERT(rejected && *rejected == 3);
+        std::unique_ptr<int> out;
+        AEGIS_ASSERT(q.blockingPop(out) && *out == 1);
+        AEGIS_ASSERT(q.blockingPop(out) && *out == 2);
+        AEGIS_ASSERT(!q.blockingPop(out));
+        AEGIS_ASSERT(q.drained());
+        AEGIS_ASSERT(!q.tryPush(std::make_unique<int>(4)));
+        AEGIS_ASSERT(q.drained() && !q.tryPop(out)); // final: nothing can appear
+    }
+    {   // close() by a third thread after joining the producer, consumer running.
+        const uint32_t n = 20000;
+        LockFreeSPSCQueue<uint32_t, 16> q;
+        uint32_t got = 0;
+        std::thread consumer([&] {
+            uint32_t v = 0;
+            while (q.blockingPop(v)) { AEGIS_ASSERT_EQ(v, got); ++got; }
+        });
+        std::thread producer([&] { for (uint32_t i = 0; i < n; ++i) AEGIS_ASSERT(q.blockingPush(i)); });
+        producer.join();   // happens-before edge required by close()
+        q.close();
+        consumer.join();
+        AEGIS_ASSERT_EQ(got, n);
+        AEGIS_ASSERT(q.drained());
+    }
+#if defined(AEGIS_QUEUE_CONTRACT_CHECKS)
+    {   // Checked build: a close() inside an in-progress push is reported
+        // deterministically; cancel() and compliant close() calls are not.
+        auto previous = queueContractHandler().exchange(&recordQueueViolation);
+        g_queue_violations.store(0);
+
+        LockFreeSPSCQueue<CloseDuringAssign, 4> q1;
+        CloseDuringAssign e; e.target = &q1; e.value = 7;
+        const bool pushed = q1.push(e); // close() runs between closed-check and publish
+        AEGIS_ASSERT_EQ(g_queue_violations.load(), 1);
+        AEGIS_ASSERT(pushed && q1.isClosed());
+        CloseDuringAssign out;
+        AEGIS_ASSERT(q1.blockingPop(out) && out.value == 7); // still not destroyed
+        AEGIS_ASSERT(!q1.blockingPop(out));
+
+        LockFreeSPSCQueue<CloseDuringAssign, 4> q2;
+        CloseDuringAssign c; c.target = &q2; c.use_cancel = true; c.value = 8;
+        AEGIS_ASSERT(q2.push(c));      // cancel() is exempt from the precondition
+        AEGIS_ASSERT_EQ(g_queue_violations.load(), 1);
+        CloseDuringAssign plain; plain.value = 9;
+        LockFreeSPSCQueue<CloseDuringAssign, 4> q3;
+        AEGIS_ASSERT(q3.push(plain));
+        q3.close();                    // compliant: after the last push
+        AEGIS_ASSERT_EQ(g_queue_violations.load(), 1);
+
+        queueContractHandler().store(previous);
+        std::cout << "  contract checker: overlap reported, compliant close/cancel not reported" << std::endl;
+    }
+#else
+    std::cout << "  (contract checker not compiled in: AEGIS_QUEUE_CONTRACT_CHECKS off; "
+                 "overlap-detection part not executed)" << std::endl;
+#endif
+}
+
+void testQueueCancelAccounting() {
+    const int rounds = static_cast<int>(scaled(300, 60));
+    std::cout << "[Test] SPSC queue cancel() never loses or duplicates, " << rounds << " rounds..." << std::endl;
+    SplitMix64 rng(1234);
+    uint64_t stranded_total = 0;
+    for (int r = 0; r < rounds; ++r) {
+        LockFreeSPSCQueue<uint32_t, 8> q;
+        const uint64_t cancel_after_spins = rng.below(20000);
+        uint32_t accepted = 0;
+        std::vector<uint32_t> consumed;
+        consumed.reserve(1 << 16);
+        std::thread producer([&] {
+            for (uint32_t i = 0; i < (1u << 16); ++i) {
+                if (!q.blockingPush(i)) break; // cancelled: element i stays with the caller
+                accepted = i + 1;
+            }
+        });
+        std::thread consumer([&] {
+            uint32_t v = 0;
+            while (q.blockingPop(v)) consumed.push_back(v);
+        });
+        for (uint64_t k = 0; k < cancel_after_spins; ++k) cpuRelax();
+        q.cancel();
+        producer.join();
+        consumer.join();
+        // After joining both threads this thread owns the queue: reclaim leftovers.
+        uint32_t v = 0;
+        uint64_t stranded = 0;
+        while (q.pop(v)) { consumed.push_back(v); ++stranded; }
+        stranded_total += stranded;
+        AEGIS_ASSERT_EQ(consumed.size(), static_cast<size_t>(accepted));
+        for (uint32_t i = 0; i < consumed.size(); ++i) AEGIS_ASSERT_EQ(consumed[i], i);
+    }
+    std::cout << "  elements reclaimed after cancel across all rounds: " << stranded_total << std::endl;
 }
 
 void testLockFreeQueueConcurrency() {
@@ -896,6 +1123,7 @@ static EngineRunResult runEngine(const std::string& in, const std::string& out, 
     cfg.workers_per_lb = wpl;
     DPIEngine engine(cfg);
     AEGIS_ASSERT(engine.initialize());
+    Watchdog::EngineScope watch(engine);
     if (with_rules) installCorpusRules(engine.getRuleManager());
 
     std::thread stopper;
@@ -922,6 +1150,7 @@ static void verifyRun(const std::vector<CorpusPacket>& corpus, const EngineRunRe
     AEGIS_ASSERT_EQ(s.invalid_releases, uint64_t{0});
     AEGIS_ASSERT_EQ(s.residual_packets, uint64_t{0});
     AEGIS_ASSERT_EQ(s.reader_rejected, uint64_t{0});
+    AEGIS_ASSERT_EQ(s.stage_rejected, uint64_t{0});
     AEGIS_ASSERT_EQ(s.write_errors, uint64_t{0});
     AEGIS_ASSERT_EQ(s.packets_read, s.parse_errors + s.packets_processed);
     AEGIS_ASSERT_EQ(s.packets_processed, s.packets_forwarded + s.packets_dropped);
@@ -972,6 +1201,7 @@ void testDPIEngineEndToEnd() {
 
     DPIEngine engine(config);
     AEGIS_ASSERT(engine.initialize());
+    Watchdog::EngineScope watch(engine);
     engine.blockDomain("blocked.com");
 
     const std::string out = tempPath("sample_out.pcap");
@@ -1154,6 +1384,7 @@ void testEngineRepeatedRunsAndLifecycle() {
         cfg.workers_per_lb = 2;
         DPIEngine e(cfg);
         AEGIS_ASSERT(e.initialize());
+        Watchdog::EngineScope watch(e);
         e.blockDomain("*.blocked.example");
         e.start();
         PacketBufferPool& pool = e.getPacketPool();
@@ -1186,7 +1417,8 @@ int main(int argc, char** argv) {
     const std::map<std::string, std::vector<std::function<void()>>> groups = {
         {"queue", {testLockFreeQueueBasic, testQueueCapacityBoundaries, testQueueWraparound,
                    testQueueMoveOnlyOwnership, testQueueCloseEmpty, testQueueCloseNonEmptyDrains,
-                   testQueueBlockingPopUnblocksOnClose, testQueueBlockingPushUnblocksOnClose,
+                   testQueueBlockingPopUnblocksOnClose, testQueueBlockingPushUnblocksOnCancel,
+                   testQueueCloseContract, testQueueCancelAccounting,
                    testLockFreeQueueConcurrency, testQueueCloseRaceNoLoss}},
         {"pool", {testPacketPoolBasic, testPacketPoolMisuseDetection, testPacketPoolExhaustion,
                   testPacketPoolCrossThread}},
@@ -1206,6 +1438,12 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) selected.emplace_back(argv[i]);
     if (selected.empty()) selected = order;
 
+    std::thread watchdog;
+    if (const char* w = std::getenv("AEGIS_TEST_WATCHDOG_SEC")) {
+        const int sec = std::atoi(w);
+        if (sec > 0) watchdog = std::thread(Watchdog::run, sec);
+    }
+
     size_t executed = 0;
     for (const auto& g : selected) {
         auto it = groups.find(g);
@@ -1213,10 +1451,19 @@ int main(int argc, char** argv) {
             std::cerr << "Unknown test group: " << g << std::endl;
             return 2;
         }
-        for (const auto& t : it->second) {
-            t();
+        for (size_t k = 0; k < it->second.size(); ++k) {
+            Watchdog::setLabel(g + " #" + std::to_string(k + 1));
+            it->second[k]();
             ++executed;
         }
+    }
+    if (watchdog.joinable()) {
+        {
+            std::lock_guard<std::mutex> lock(Watchdog::stop_mu);
+            Watchdog::stop_flag = true;
+        }
+        Watchdog::stop_cv.notify_all();
+        watchdog.join();
     }
     std::cout << "All Aegis Tests Passed Successfully! (" << executed << " test functions)" << std::endl;
     return 0;

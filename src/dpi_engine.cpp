@@ -105,7 +105,10 @@ bool DPIEngine::processFile(const std::string& input_file, const std::string& ou
     return stats.reader_status == PcapReader::ReadStatus::END_OF_FILE &&
            stats.write_errors == 0 &&
            stats.reader_rejected == 0 &&
-           stats.residual_packets == 0;
+           stats.stage_rejected == 0 &&
+           stats.residual_packets == 0 &&
+           stats.buffers_outstanding == 0 &&
+           stats.invalid_releases == 0;
 }
 
 void DPIEngine::start() {
@@ -193,6 +196,49 @@ void DPIEngine::waitForCompletionLocked() {
 
     running_.store(false, std::memory_order_release);
     state_ = State::FINISHED;
+}
+
+std::string DPIEngine::diagnosticSnapshot() {
+    std::ostringstream os;
+    os << "reader: read=" << packets_read_.load(std::memory_order_relaxed)
+       << " parse_err=" << parse_errors_.load(std::memory_order_relaxed)
+       << " rejected=" << reader_rejected_.load(std::memory_order_relaxed)
+       << " status=" << static_cast<int>(reader_status_.load(std::memory_order_relaxed))
+       << " stop_requested=" << stop_requested_.load(std::memory_order_relaxed)
+       << " engine_running=" << running_.load(std::memory_order_relaxed) << "\n";
+    if (!lb_manager_ || !worker_manager_) {
+        os << "(not initialized)\n";
+        return os.str();
+    }
+    for (int i = 0; i < lb_manager_->getNumLBs(); ++i) {
+        LoadBalancer& lb = lb_manager_->getLB(i);
+        const auto st = lb.getStats();
+        os << "lb[" << i << "]: in.size=" << lb.getInputQueue().size()
+           << " in.closed=" << lb.getInputQueue().isClosed()
+           << " running=" << lb.isRunning()
+           << " received=" << st.packets_received << " dispatched=" << st.packets_dispatched
+           << " rejected=" << st.packets_rejected << "\n";
+    }
+    for (int j = 0; j < worker_manager_->getNumWorkers(); ++j) {
+        PacketWorker& w = worker_manager_->getWorker(j);
+        const auto st = w.getStats();
+        os << "worker[" << j << "]: in.size=" << w.getInputQueue().size()
+           << " in.closed=" << w.getInputQueue().isClosed()
+           << " running=" << w.isRunning()
+           << " processed=" << st.packets_processed << " out_rejected=" << st.output_rejected;
+        if (static_cast<size_t>(j) < raw_writer_queues_.size()) {
+            os << " | writer_q.size=" << raw_writer_queues_[j]->size()
+               << " writer_q.closed=" << raw_writer_queues_[j]->isClosed();
+        }
+        os << "\n";
+    }
+    os << "writer: handled=" << total_packets_.load(std::memory_order_relaxed)
+       << " forwarded=" << forwarded_packets_.load(std::memory_order_relaxed)
+       << " dropped=" << dropped_packets_.load(std::memory_order_relaxed)
+       << " write_errors=" << write_errors_.load(std::memory_order_relaxed) << "\n";
+    os << "pool: outstanding=" << packet_pool_.getOutstandingCount()
+       << " invalid_releases=" << packet_pool_.getInvalidReleaseCount() << "\n";
+    return os.str();
 }
 
 void DPIEngine::readerThreadFunc() {
@@ -327,6 +373,15 @@ DPIEngine::PipelineStats DPIEngine::getPipelineStats() const noexcept {
     s.packets_read = packets_read_.load(std::memory_order_relaxed);
     s.parse_errors = parse_errors_.load(std::memory_order_relaxed);
     s.reader_rejected = reader_rejected_.load(std::memory_order_relaxed);
+    s.stage_rejected = 0;
+    if (lb_manager_ && worker_manager_) {
+        for (int i = 0; i < lb_manager_->getNumLBs(); ++i) {
+            s.stage_rejected += lb_manager_->getLB(i).packetsRejected();
+        }
+        for (int j = 0; j < worker_manager_->getNumWorkers(); ++j) {
+            s.stage_rejected += worker_manager_->getWorker(j).getStats().output_rejected;
+        }
+    }
     s.packets_processed = total_packets_.load(std::memory_order_relaxed);
     s.bytes_processed = total_bytes_.load(std::memory_order_relaxed);
     s.packets_forwarded = forwarded_packets_.load(std::memory_order_relaxed);

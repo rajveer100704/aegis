@@ -16,6 +16,7 @@ endif()
 option(AEGIS_WERROR "Treat warnings as errors" ON)
 option(AEGIS_NATIVE "Optimise for the build machine (-march=native)" ON)
 option(AEGIS_ALLOC_COUNTER "Replace global operator new in tests/benchmarks to count heap allocations" ON)
+option(AEGIS_QUEUE_CONTRACT_CHECKS "Report SPSC close() calls that overlap an in-progress push (forced ON in sanitizer builds)" OFF)
 set(AEGIS_SANITIZER "none" CACHE STRING "Sanitizer build: none | asan-ubsan | tsan")
 set_property(CACHE AEGIS_SANITIZER PROPERTY STRINGS none asan-ubsan tsan)
 
@@ -62,6 +63,10 @@ if(NOT AEGIS_SANITIZER STREQUAL "none")
     # Sanitizers interpose the allocator themselves; scale stress tests down.
     set(AEGIS_ALLOC_COUNTER OFF)
     target_compile_definitions(aegis_options INTERFACE AEGIS_SANITIZER_BUILD=1)
+endif()
+if(AEGIS_QUEUE_CONTRACT_CHECKS OR NOT AEGIS_SANITIZER STREQUAL "none")
+    target_compile_definitions(aegis_options INTERFACE AEGIS_QUEUE_CONTRACT_CHECKS=1)
+    message(STATUS "Aegis: SPSC queue contract checks enabled")
 endif()
 
 # ----------------------------------------------------------------------------
@@ -153,6 +158,9 @@ foreach(_group queue pool parser tracker rules dispatch worker engine alloc)
     set_tests_properties(aegis.${_group} PROPERTIES
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
         TIMEOUT 900
+        # Stall diagnostics: dumps pipeline state if nothing completes for
+        # 300 s (well before the 900 s timeout); aborts only if no progress.
+        ENVIRONMENT "AEGIS_TEST_WATCHDOG_SEC=300"
         LABELS ${_group})
 endforeach()
 # Benchmark smoke test: validates that the benchmark runs and emits JSON/CSV,

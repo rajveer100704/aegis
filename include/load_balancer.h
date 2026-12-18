@@ -42,6 +42,9 @@ public:
     LoadBalancer& operator=(const LoadBalancer&) = delete;
 
     void start();
+    // Graceful: closes the input queue, then joins after it is drained.
+    // PRECONDITION: the input's producer (the reader, or a test thread) has
+    // finished pushing and that is ordered before this call.
     void stop();
     void join();
 
@@ -56,6 +59,9 @@ public:
     };
 
     [[nodiscard]] LBStats getStats() const;
+    [[nodiscard]] uint64_t packetsRejected() const noexcept {
+        return packets_rejected_.load(std::memory_order_relaxed);
+    }
     [[nodiscard]] int getId() const noexcept { return lb_id_; }
     [[nodiscard]] bool isRunning() const noexcept { return running_.load(std::memory_order_acquire); }
 

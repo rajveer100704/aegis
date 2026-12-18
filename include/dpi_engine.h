@@ -71,6 +71,8 @@ public:
         uint64_t packets_read;         // PCAP records read by the reader
         uint64_t parse_errors;         // records rejected by the parser (not forwarded)
         uint64_t reader_rejected;      // parsed packets an LB queue refused (expected 0)
+        uint64_t stage_rejected;       // LB->worker and worker->writer pushes refused (expected 0;
+                                       // such a packet's block cannot be released and stays outstanding)
         uint64_t packets_processed;    // packets that reached the writer
         uint64_t bytes_processed;
         uint64_t packets_forwarded;    // written to the output file
@@ -96,7 +98,10 @@ public:
     bool processFile(const std::string& input_file, const std::string& output_file);
 
     // Starts writer, workers and load balancers (no reader). Used by
-    // processFile(); may also be used with externally fed LB queues.
+    // processFile(); may also be used with externally fed LB queues. In that
+    // mode the feeding thread is the LB queues' producer (and the pool's
+    // acquirer): it must have finished pushing before waitForCompletion() or
+    // stop() runs, i.e. call them on the feeding thread or after joining it.
     void start();
 
     // Asynchronously ask the reader to stop ingesting. Packets already
@@ -130,6 +135,14 @@ public:
     [[nodiscard]] WorkerManager::AggregatedStats getStats() const noexcept;
     [[nodiscard]] PipelineStats getPipelineStats() const noexcept;
     void printStatus() const;
+
+    // Point-in-time view of every pipeline stage (queue depth and closed flag,
+    // thread running flag, counters, pool occupancy) for stall diagnosis.
+    // Reads only atomics and takes no lock, so it may be called from any
+    // thread while the pipeline runs (after initialize() has returned and
+    // before the engine is destroyed). Values from different stages are not
+    // a consistent snapshot.
+    [[nodiscard]] std::string diagnosticSnapshot();
 
     [[nodiscard]] RuleManager& getRuleManager() noexcept { return *rule_manager_; }
     [[nodiscard]] const Config& getConfig() const noexcept { return config_; }

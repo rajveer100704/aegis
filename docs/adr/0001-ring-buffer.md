@@ -27,5 +27,6 @@ We will implement a bounded Single-Producer Single-Consumer (SPSC) lock-free rin
 ## Implementation Status (2026-12 audit)
 * Implemented as `LockFreeSPSCQueue` (`include/lock_free_queue.h`). It is strictly SPSC; the topology was verified to give every queue one producer and one consumer (`05_CONCURRENCY.md` §1).
 * Added **graceful close**: `close()` refuses new pushes but leaves queued elements poppable, and `blockingPop()` returns false only when closed **and** drained. In v1.0, `shutdown()` made `blockingPop()` abandon queued elements.
+* `close()` is the completion signal, with the precondition that it happens-after the producer's last push. `cancel()` is a separate abort with no completion guarantee. Checked builds (`AEGIS_QUEUE_CONTRACT_CHECKS`, on in sanitizer builds) report any `close()` that overlaps a push.
 * Failed pushes no longer consume the caller's element. Producer and consumer cache each other's index on separate cache lines.
 * The "10–30 ns" figure above is a design target. Measured values, with methodology, are in `09_BENCHMARK.md`.

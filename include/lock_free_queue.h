@@ -3,6 +3,8 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <thread>
 #include <type_traits>
@@ -48,6 +50,21 @@ private:
     unsigned spins_ = 0;
 };
 
+#if defined(AEGIS_QUEUE_CONTRACT_CHECKS)
+// Contract-violation reporting for checked builds (enabled automatically in
+// sanitizer builds). The default handler prints and aborts; tests may install
+// a recording handler.
+using QueueContractHandler = void (*)(const char* message);
+inline void defaultQueueContractHandler(const char* message) {
+    std::fprintf(stderr, "LockFreeSPSCQueue contract violation: %s\n", message);
+    std::abort();
+}
+inline std::atomic<QueueContractHandler>& queueContractHandler() noexcept {
+    static std::atomic<QueueContractHandler> handler{&defaultQueueContractHandler};
+    return handler;
+}
+#endif
+
 // ============================================================================
 // LockFreeSPSCQueue
 //
@@ -79,20 +96,33 @@ private:
 //     therefore divides 2^N, so (write - read) and (idx & mask) stay correct
 //     across unsigned wraparound.
 //
-// CLOSE SEMANTICS (graceful)
-//   * close() forbids further pushes. Elements already published remain
-//     poppable; nothing is discarded.
-//   * blockingPop() returns false only once the queue is closed AND empty.
-//   * blockingPush() returns false if the queue is (or becomes) closed while
-//     it waits; the caller still owns the element in that case.
-//   * close() is intended to be called by the producer (or by a thread that
-//     has joined the producer). Under that contract every element pushed
-//     before close() is guaranteed to be observed by the consumer before
-//     blockingPop() reports completion. close() MAY also be called from a
-//     third thread to cancel a producer stuck in blockingPush(); a push that
-//     races with such a close either fails (caller keeps the element) or
-//     succeeds and stays in the queue, where it is still visible to pop() and
-//     drained() - it is never silently destroyed.
+// CLOSE: graceful end-of-stream (the only completion signal)
+//   * PRECONDITION: close() happens-after the producer's last push. It is
+//     called by the producer thread itself, or by a thread that has joined
+//     (or otherwise synchronised with) the producer. Calling close() while a
+//     push may be in progress is a contract violation; checked builds
+//     (AEGIS_QUEUE_CONTRACT_CHECKS) report every close() that overlaps an
+//     in-progress push.
+//   * Why the precondition is necessary: a producer can pass the "closed?"
+//     check, be preempted, and publish its element only after the consumer
+//     has seen `closed` and found the queue empty. No memory ordering
+//     prevents that (the producer simply has not stored yet); only a
+//     per-push handshake would, which costs a full fence on every push.
+//   * Guarantee under the precondition: the consumer's acquire load of
+//     `closed` synchronises with close(), so every pushed element is visible;
+//     blockingPop() returns false only when the queue is closed and empty,
+//     and from then on no element can appear (drained() stays true).
+//   * Pushes after close() fail and leave the argument untouched.
+//
+// CANCEL: abort from any thread (NOT a completion signal)
+//   * cancel() may be called from any thread at any time to wake a producer
+//     blocked in blockingPush() (it returns false, caller keeps the element)
+//     or a consumer blocked in blockingPop() (it returns false).
+//   * A push racing with cancel() either fails (caller keeps the element) or
+//     succeeds; a successful one may land after the consumer has already
+//     returned false. Elements are never destroyed or duplicated: after
+//     joining both threads the owner must reclaim leftovers with pop().
+//     The pipeline never uses cancel().
 //
 // ALLOCATION
 //   The ring is allocated once in the constructor. push/pop never allocate,
@@ -136,11 +166,30 @@ public:
     bool blockingPush(const T& item) noexcept(kNothrowCopy) { return blockingPushImpl(item); }
     bool blockingPush(T&& item) noexcept(kNothrowMove) { return blockingPushImpl(std::move(item)); }
 
-    // Graceful close. Idempotent. See class comment for the contract.
-    void close() noexcept { closed_.store(true, std::memory_order_release); }
+    // Graceful close: end of stream. Idempotent. Must happen-after the
+    // producer's last push (see class comment).
+    void close() noexcept {
+#if defined(AEGIS_QUEUE_CONTRACT_CHECKS)
+        // Dekker pairing with emplaceImpl(): with both sides seq_cst, either
+        // the producer sees `closed` (and fails its push) or this load sees
+        // the producer's in-flight flag. An overlap cannot go unreported.
+        closed_.store(true, std::memory_order_seq_cst);
+        if (producer_.in_flight.load(std::memory_order_seq_cst)) {
+            queueContractHandler().load()(
+                "close() overlapped an in-progress push; close() must happen-after "
+                "the producer's last push (use cancel() to abort)");
+        }
+#else
+        closed_.store(true, std::memory_order_release);
+#endif
+    }
+
+    // Abort from any thread: wakes blocked producer/consumer. Not a completion
+    // signal; see class comment.
+    void cancel() noexcept { closed_.store(true, std::memory_order_release); }
 
     // Backwards-compatible alias: shutdown() now means graceful close (it no
-    // longer makes blockingPop() abandon queued elements).
+    // longer makes blockingPop() abandon queued elements). Same precondition.
     void shutdown() noexcept { close(); }
 
     [[nodiscard]] bool isClosed() const noexcept { return closed_.load(std::memory_order_acquire); }
@@ -184,8 +233,8 @@ public:
     }
 
     // Consumer-side: true when the queue is closed and contains no element.
-    // Once this returns true (and the close() contract is respected) no new
-    // element can appear.
+    // After close() (with its precondition met) this is final: no new element
+    // can appear. After cancel() it is only a snapshot.
     [[nodiscard]] bool drained() const noexcept {
         if (!isClosed()) {
             return false;
@@ -210,9 +259,22 @@ public:
 private:
     template <typename U>
     bool emplaceImpl(U&& item) noexcept(std::is_nothrow_assignable<T&, U&&>::value) {
+#if defined(AEGIS_QUEUE_CONTRACT_CHECKS)
+        struct InFlight {
+            std::atomic<bool>& flag;
+            explicit InFlight(std::atomic<bool>& f) noexcept : flag(f) {
+                flag.store(true, std::memory_order_seq_cst);
+            }
+            ~InFlight() { flag.store(false, std::memory_order_release); }
+        } in_flight_guard(producer_.in_flight);
+        if (closed_.load(std::memory_order_seq_cst)) {
+            return false;
+        }
+#else
         if (closed_.load(std::memory_order_relaxed)) {
             return false;
         }
+#endif
         const size_t w = producer_.write_idx.load(std::memory_order_relaxed);
         if (w - producer_.cached_read >= Capacity) {
             producer_.cached_read = consumer_.read_idx.load(std::memory_order_acquire);
@@ -244,6 +306,9 @@ private:
     struct alignas(kCacheLine) ProducerState {
         std::atomic<size_t> write_idx{0};
         size_t cached_read = 0;
+#if defined(AEGIS_QUEUE_CONTRACT_CHECKS)
+        std::atomic<bool> in_flight{false}; // a push is between its closed-check and publish
+#endif
     };
     // Consumer-owned line.
     struct alignas(kCacheLine) ConsumerState {

@@ -81,8 +81,17 @@ See `05_CONCURRENCY.md` for the queue contract, memory ordering and shutdown pro
 | Shutdown (`stop()`) | unchanged: ingestion stops, everything already read drains through the same path | — |
 
 Accounting is checked after every engine test: `buffers_outstanding == 0`,
-`invalid_releases == 0` (double or out-of-range release), `residual_packets == 0`
-and `packets_read == parse_errors + forwarded + dropped`.
+`invalid_releases == 0` (double or out-of-range release), `residual_packets == 0`,
+`reader_rejected == stage_rejected == 0`
+and `packets_read == parse_errors + forwarded + dropped`. `processFile()` itself
+returns false if any of these counters is non-zero.
+
+A refused push (possible only if a queue were closed in breach of the close
+contract) leaves the packet with the stage that tried to push it. That stage
+cannot release the block, because the free list has a single producer, the
+writer. The packet is therefore counted (`reader_rejected` / `stage_rejected`)
+and its block stays outstanding, which makes the run fail rather than lose
+the packet silently.
 
 ### 3.2 Threads and core pinning
 

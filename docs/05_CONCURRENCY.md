@@ -60,26 +60,39 @@ ring pointer, the `closed` flag, producer state and consumer state each sit on
 separate 64-byte lines. `tryPush` and `tryPop` are wait-free; there are no CAS
 loops.
 
-### Close semantics (graceful)
+### Close and cancel semantics
 
 | Operation | Behaviour |
 |---|---|
-| `close()` / `shutdown()` | Idempotent. Further pushes fail. Published elements stay poppable. |
-| `tryPush` / `push` | Returns false if full **or closed**. On failure the argument is not consumed (`const T&` / `T&&` overloads). |
-| `blockingPush` | Spins (64 × `pause`, then `yield`) until space is available. Returns false if the queue is or becomes closed; the caller still owns the element. |
+| `close()` / `shutdown()` | **Graceful end of stream.** Idempotent. Further pushes fail. Published elements stay poppable. **Precondition:** happens-after the producer's last push. |
+| `cancel()` | **Abort**, callable from any thread at any time. Wakes blocked producers and consumers. Not a completion signal. Never used by the pipeline. |
+| `tryPush` / `push` | Returns false if full **or closed/cancelled**. On failure the argument is not consumed (`const T&` / `T&&` overloads). |
+| `blockingPush` | Spins (64 × `pause`, then `yield`) until space is available. Returns false if the queue is or becomes closed or cancelled; the caller still owns the element. |
 | `tryPop` / `pop` | Returns false if empty. |
-| `blockingPop` | Returns true with an element, or false only once the queue is **closed and drained**. |
-| `drained()` | Consumer-side: closed and empty. |
+| `blockingPop` | Returns true with an element, or false once the queue is closed/cancelled **and** found empty. |
+| `drained()` | Consumer side: closed and empty. Final after `close()`; only a snapshot after `cancel()`. |
 
-The close flag is stored with release and loaded with acquire. **Contract:**
-`close()` is called by the producer after its last push, or by a thread that
-has joined the producer. Every push then happens-before the close, so a
-consumer that observes `closed` (acquire) also sees every element; one final
-`tryPop` distinguishes "drained" from "residual". `close()` may also be
-called from a third thread to cancel a producer stuck in `blockingPush`. A
-push that races with such a close either fails (the caller keeps the element)
-or succeeds and remains visible to `pop()`/`drained()`. It is never silently
-destroyed.
+**Why `close()` needs a precondition.** Consider this interleaving:
+
+1. The producer passes its "closed?" check.
+2. The producer is preempted before writing the slot.
+3. Another thread calls `close()`.
+4. The consumer sees `closed`, finds the queue empty, and returns false.
+5. The producer resumes and publishes. Its push returns **true**, but nobody will pop the element.
+
+No memory ordering prevents this; it is allowed even if every operation is `seq_cst`, because the producer simply has not stored yet. The only fixes are a per-push handshake (a full fence on every push) or a contract. Aegis uses the contract: `close()` is called by the producer thread itself, or by a thread that has joined (or otherwise synchronised with) the producer. Then every push happens-before the release store of `closed`, the consumer's acquire load of `closed` makes all of them visible, and one final `tryPop` separates "drained" from "residual". Under the contract, `blockingPop()` returning false is final.
+
+**`cancel()`** keeps the "wake a blocked thread" ability without the completion promise. A push racing with `cancel()` either fails (the caller keeps the element) or succeeds. A successful one may land after the consumer has already returned false. Nothing is destroyed or duplicated: after joining both threads, the owner reclaims leftovers with `pop()`. The `cancel()` stress test (`aegis_tests queue`) observes this race in practice: 25 elements reclaimed over 300 rounds in one Windows run. That is why third-thread `close()` cannot be the completion signal.
+
+**Enforcement.** With `-DAEGIS_QUEUE_CONTRACT_CHECKS=ON`, which sanitizer builds force on, every push sets a `seq_cst` in-flight flag around its closed-check-to-publish window, and `close()` (also `seq_cst`) checks it. This is the Dekker pairing: either the producer sees `closed` and its push fails, or `close()` sees the push in flight and reports a contract violation (by default, print and abort). An overlap therefore cannot go unreported. The check does not prove that a non-overlapping `close()` was properly ordered (for example, called from a thread with no synchronisation at all); that remains the caller's obligation. Release builds keep the fence-free fast path. A deterministic test forces a `close()` inside a push (via an element whose assignment operator calls `close()`) and checks that it is reported, while `cancel()` and compliant `close()` calls are not.
+
+**Where the pipeline calls `close()`:** each call is made by the queue's sole producer after its last push, or after joining it. Specifically:
+
+* the reader closes LB inputs at the end of its loop;
+* `waitForCompletion()` closes LB inputs again after joining the reader (or after the externally feeding caller has finished);
+* each LB closes its worker queues once its own input has drained;
+* each worker closes its writer queue once its own input has drained;
+* `PacketWorker::stop()` / `LoadBalancer::stop()` close their own input and carry the same documented precondition: the upstream producer must already be stopped.
 
 C++17 has no `std::atomic::wait`, so blocking operations spin with a bounded
 `pause` → `yield` backoff. The backoff only affects CPU usage; termination is
@@ -103,6 +116,18 @@ producer of, once its own input is closed and drained:
    writer). It then reclaims and counts any residual packets (expected 0;
    asserted by the tests), returns the reader's spare block, and flushes and
    closes the output file.
+
+`processFile()` returns true only if all of the following hold:
+
+* the reader reached EOF;
+* nothing was rejected at any stage (`reader_rejected`, `stage_rejected`);
+* there were no write errors and no residual packets;
+* every pool block is back (`buffers_outstanding == 0`);
+* no invalid release occurred.
+
+A packet whose push is refused cannot be released (only the writer releases),
+so a leak caused by a contract breach shows up in these counters and can never
+be reported as success.
 
 No step relies on sleeping or on observing all queues empty at one instant.
 Because nothing upstream is closed before its producer has finished, no
@@ -152,7 +177,18 @@ consumer and single-threaded runs (`--pin A,B`) using
 `pthread_setaffinity_np` on Linux or `SetThreadAffinityMask` on Windows. A
 failure is reported and the run continues unpinned.
 
-## 7. Known limitations
+## 7. Stall diagnostics
+
+`aegis_tests` has an opt-in watchdog (`AEGIS_TEST_WATCHDOG_SEC`, set to 300 s
+for every CTest group, below the 900 s CTest timeout). If no test or engine run
+completes within that time, it prints the current test and two
+`DPIEngine::diagnosticSnapshot()` dumps 10 s apart: per-stage queue depth,
+closed flags, thread-running flags, counters, pool occupancy, and on Linux
+process RSS/swap and system memory. If the two snapshots differ, the pipeline
+is slow and the watchdog keeps waiting. If they are identical, it aborts with
+"no forward progress". The snapshot reads only atomics and takes no lock.
+
+## 8. Known limitations
 
 * Blocking operations busy-spin/yield: each pipeline thread consumes CPU while
   idle. With more pipeline threads than cores (e.g. 1 LB × 2 workers = 5

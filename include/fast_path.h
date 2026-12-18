@@ -52,6 +52,10 @@ public:
     PacketWorker& operator=(const PacketWorker&) = delete;
 
     void start();
+    // Graceful: closes the input queue, then joins after it is drained.
+    // PRECONDITION: the input's producer (the owning load balancer, or a test
+    // thread) has finished pushing and that is ordered before this call (e.g.
+    // it was joined). Stop upstream stages first.
     void stop();
     void join();
 

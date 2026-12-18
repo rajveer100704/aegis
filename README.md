@@ -149,7 +149,7 @@ ctest --test-dir build -C Release --output-on-failure
 # or a single group: build/aegis_tests queue|pool|parser|tracker|rules|dispatch|worker|engine|alloc
 ```
 
-The suite has 30 test functions in 9 CTest groups (plus a benchmark smoke test). They cover queue close/drain semantics and a 10-million-item concurrent transfer, pool misuse detection, end-to-end runs over a synthetic corpus whose per-packet outcome is known (6 LB×worker topologies, checked for no loss, no duplicates and no unexpected packets), backpressure beyond queue capacity, missing/corrupt/truncated input, `stop()` during ingestion, repeated runs, and zero allocations on the hot path.
+The suite has 32 test functions in 9 CTest groups (plus a benchmark smoke test). They cover queue close/cancel/drain semantics and a 10-million-item concurrent transfer, pool misuse detection, end-to-end runs over a synthetic corpus whose per-packet outcome is known (6 LB×worker topologies, checked for no loss, no duplicates and no unexpected packets), backpressure beyond queue capacity, missing/corrupt/truncated input, `stop()` during ingestion, repeated runs, and zero allocations on the hot path.
 
 ### Sanitizer builds
 
@@ -160,7 +160,7 @@ ctest --test-dir build-asan --output-on-failure
 setarch x86_64 -R ctest --test-dir build-tsan --output-on-failure   # TSan on kernels with high mmap ASLR entropy
 ```
 
-Validated on Linux (WSL2 Ubuntu 22.04, GCC 11.4): Release, ASan+UBSan and TSan builds each pass all CTest entries with no sanitizer reports. On Windows, MinGW GCC 15.2 Release passes. The MSVC configuration runs in CI only and has not been validated locally.
+Sanitizer builds also enable `AEGIS_QUEUE_CONTRACT_CHECKS`, which reports any SPSC `close()` that overlaps an in-progress push (see [05_CONCURRENCY.md](docs/05_CONCURRENCY.md#close-and-cancel-semantics)). For current validation results and known limitations (including an unreproduced TSan stall), see [the audit note](docs/AUDIT_2026-12_LIFECYCLE.md#6-follow-up-tsan-stall-investigation-and-close-contract). The MSVC configuration runs in CI only and has not been validated locally.
 
 ### Running the Benchmark Suite
 
