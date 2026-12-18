@@ -32,8 +32,15 @@ public:
         END_OF_FILE,   // clean end: no bytes after the previous record
         TRUNCATED,     // partial record header or body (corrupt/truncated file)
         OVERSIZED,     // record larger than snaplen or the caller's buffer
-        NOT_OPEN
+        NOT_OPEN,
+        IO_ERROR       // the stream reported an I/O error (badbit)
     };
+
+    // Classifies a read of `requested` bytes from `s` that did not succeed.
+    // END_OF_FILE only for a clean end at a record boundary: zero bytes read,
+    // eofbit set and no badbit. A stream error is IO_ERROR even if no byte was
+    // read; a short read that hit end of file is TRUNCATED.
+    static ReadStatus classifyFailedRead(const std::istream& s, bool at_record_boundary) noexcept;
 
     PcapReader() = default;
     ~PcapReader();

@@ -62,8 +62,7 @@ bool PcapReader::readNextPacket(uint8_t* buffer, size_t max_len, uint32_t& ts_se
     PcapPacketHeader header{};
     file_.read(reinterpret_cast<char*>(&header), sizeof(PcapPacketHeader));
     if (!file_.good()) {
-        // Zero bytes read means a clean EOF; a partial header is corruption.
-        last_status_ = (file_.gcount() == 0) ? ReadStatus::END_OF_FILE : ReadStatus::TRUNCATED;
+        last_status_ = classifyFailedRead(file_, true);
         return false;
     }
 
@@ -81,7 +80,7 @@ bool PcapReader::readNextPacket(uint8_t* buffer, size_t max_len, uint32_t& ts_se
 
     file_.read(reinterpret_cast<char*>(buffer), header.incl_len);
     if (!file_.good()) {
-        last_status_ = ReadStatus::TRUNCATED;
+        last_status_ = classifyFailedRead(file_, false);
         return false;
     }
 
@@ -91,6 +90,14 @@ bool PcapReader::readNextPacket(uint8_t* buffer, size_t max_len, uint32_t& ts_se
 
     last_status_ = ReadStatus::OK;
     return true;
+}
+
+PcapReader::ReadStatus PcapReader::classifyFailedRead(const std::istream& s, bool at_record_boundary) noexcept {
+    if (s.bad()) return ReadStatus::IO_ERROR;
+    if (s.eof()) {
+        return (at_record_boundary && s.gcount() == 0) ? ReadStatus::END_OF_FILE : ReadStatus::TRUNCATED;
+    }
+    return ReadStatus::IO_ERROR; // failbit without eof/bad: not a clean end either
 }
 
 uint16_t PcapReader::maybeSwap16(uint16_t value) noexcept {

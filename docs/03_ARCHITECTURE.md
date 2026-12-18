@@ -37,7 +37,7 @@ The system leverages a lock-free pipeline architecture designed for multi-core C
   * `processFile()` opens and validates the input on the calling thread before any pipeline thread starts, so a missing or corrupt file fails fast.
   * The reader thread acquires a free block from `PacketBufferPool` (it is the pool's only consumer), reads the record into it, and parses it into a `PacketView` (offsets into the block, 5-tuple, timestamps).
   * It pushes the `PacketView` to the LB chosen by `flowHash(tuple) % L`.
-  * EOF, truncated records and records larger than the 2048-byte block are reported separately (`PcapReader::ReadStatus`).
+  * EOF, truncated records, records larger than the 2048-byte block, and stream I/O errors are reported separately (`PcapReader::ReadStatus`). Only a clean end at a record boundary counts as EOF; an I/O error is never treated as EOF, even when no byte was read.
 
 ### 2.2 Load Balancer (LB)
 * **Function:** Dispatches packets to the workers in its disjoint slice.

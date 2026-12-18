@@ -12,6 +12,9 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <sstream>
+#include <stdexcept>
+#include <streambuf>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -1483,6 +1486,70 @@ void testEngineInitializeRetryAfterRulesFailure() {
     removeArtifacts({rules, in, out});
 }
 
+// Regression (PR #1 review): a stream I/O error at a record boundary (zero
+// bytes read, badbit set) was reported as END_OF_FILE, which processFile()
+// treats as a complete, successful read. std::istream::read sets badbit when
+// its streambuf throws, exactly as for a device read error; the streambuf
+// below throws after a given number of bytes.
+namespace {
+class FailingStreambuf : public std::streambuf {
+public:
+    FailingStreambuf(std::string data, size_t fail_at) : data_(std::move(data)), fail_at_(fail_at) {}
+protected:
+    int_type underflow() override {
+        if (pos_ >= fail_at_) throw std::runtime_error("simulated device read error");
+        if (pos_ >= data_.size()) return traits_type::eof();
+        return traits_type::to_int_type(data_[pos_]);
+    }
+    int_type uflow() override {
+        const int_type c = underflow();
+        if (!traits_type::eq_int_type(c, traits_type::eof())) ++pos_;
+        return c;
+    }
+private:
+    std::string data_;
+    size_t fail_at_;
+    size_t pos_ = 0;
+};
+} // namespace
+
+void testPcapReadFailureClassification() {
+    std::cout << "[Test] PCAP read-failure classification (EOF vs truncation vs I/O error)..." << std::endl;
+    using RS = PcapReader::ReadStatus;
+    char buf[16];
+    {   // Clean end at a record boundary.
+        std::istringstream s(std::string{});
+        s.read(buf, sizeof buf);
+        AEGIS_ASSERT(!s.good() && s.gcount() == 0);
+        AEGIS_ASSERT(PcapReader::classifyFailedRead(s, true) == RS::END_OF_FILE);
+        AEGIS_ASSERT(PcapReader::classifyFailedRead(s, false) == RS::TRUNCATED); // body expected
+    }
+    {   // Partial record.
+        std::istringstream s(std::string("abc"));
+        s.read(buf, sizeof buf);
+        AEGIS_ASSERT(s.gcount() == 3);
+        AEGIS_ASSERT(PcapReader::classifyFailedRead(s, true) == RS::TRUNCATED);
+    }
+    {   // Device error before any byte of the next record: the reported bug.
+        FailingStreambuf sb(std::string(64, 'x'), 0);
+        std::istream s(&sb);
+        s.read(buf, sizeof buf);
+        AEGIS_ASSERT(s.bad() && !s.good() && s.gcount() == 0); // the old code called this EOF
+        AEGIS_ASSERT(PcapReader::classifyFailedRead(s, true) == RS::IO_ERROR);
+    }
+    {   // Device error in the middle of a record.
+        FailingStreambuf sb(std::string(64, 'x'), 5);
+        std::istream s(&sb);
+        s.read(buf, sizeof buf);
+        // gcount() after a throwing streambuf is implementation-specific
+        // (libstdc++ leaves it 0), so on libstdc++ a mid-record error also
+        // looked like a clean EOF to the old zero-byte rule.
+        AEGIS_ASSERT(s.bad());
+        AEGIS_ASSERT(PcapReader::classifyFailedRead(s, true) == RS::IO_ERROR);
+        AEGIS_ASSERT(PcapReader::classifyFailedRead(s, false) == RS::IO_ERROR);
+    }
+}
+
 void testEngineStopDuringIngestion() {
     CorpusOptions opt;
     opt.num_flows = scaled(6000, 800);
@@ -1592,7 +1659,7 @@ int main(int argc, char** argv) {
         {"worker", {testPipelineBasic, testStageDrainsQueuedInputOnStop, testWorkerDoesNotAbandonWhenOutputFull}},
         {"engine", {testDPIEngineEndToEnd, testEngineCorpusTopologies, testEngineBackpressureLargeCorpus,
                     testEngineInputErrors, testEngineStopDuringIngestion, testEngineRepeatedRunsAndLifecycle,
-                    testEngineInitializeRetryAfterRulesFailure}},
+                    testEngineInitializeRetryAfterRulesFailure, testPcapReadFailureClassification}},
         {"alloc", {testHotPathAllocationFree}},
         {"watchdog_selftest", {testWatchdogSelfTest}}, // opt-in only, never in `order`
     };
