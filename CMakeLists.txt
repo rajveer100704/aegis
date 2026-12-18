@@ -188,3 +188,8 @@ add_test(NAME aegis.benchmark_pipeline_after_pin
                                  --json ${CMAKE_BINARY_DIR}/bench_pipeline_after_pin.json)
 set_tests_properties(aegis.benchmark_pipeline_after_pin PROPERTIES
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR} TIMEOUT 900 LABELS benchmark)
+# Regression (PR #1 review): compiler flags with quotes or backslashes must be
+# escaped in the generated build-info header.
+add_test(NAME aegis.build_info_escaping
+         COMMAND ${CMAKE_COMMAND} -DSRC_DIR=${CMAKE_SOURCE_DIR} -DOUT_DIR=${CMAKE_BINARY_DIR}
+                 -P ${CMAKE_SOURCE_DIR}/cmake/test_build_info_escaping.cmake)

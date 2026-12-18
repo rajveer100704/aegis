@@ -22,6 +22,10 @@ if(GIT_EXECUTABLE)
         endif()
     endif()
 endif()
+# The flags are pasted into a C++ string literal: escape backslashes first,
+# then double quotes, so e.g. -DNAME="a b" or a Windows include path survive.
+string(REPLACE "\\" "\\\\" AEGIS_EFFECTIVE_FLAGS "${AEGIS_EFFECTIVE_FLAGS}")
+string(REPLACE "\"" "\\\"" AEGIS_EFFECTIVE_FLAGS "${AEGIS_EFFECTIVE_FLAGS}")
 # configure_file only rewrites OUT_FILE when its content changes, so an
 # unchanged commit does not trigger recompilation.
 configure_file("${IN_FILE}" "${OUT_FILE}" @ONLY)
