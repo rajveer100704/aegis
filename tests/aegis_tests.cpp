@@ -816,6 +816,42 @@ void testConnectionTrackerBasic() {
 // Rules
 // ============================================================================
 
+// Regression (PR #1 review): v1.0 parsed ports and CIDR prefix lengths with
+// std::stoi, which accepts surrounding whitespace; the stricter parser must
+// keep accepting padded lines instead of silently dropping the rule, while
+// still rejecting non-numeric content.
+void testRulesWhitespacePaddedPortAndCidr() {
+    std::cout << "[Test] Rules file: whitespace-padded port and CIDR lines..." << std::endl;
+    const std::string path = tempPath("padded_rules.txt");
+    {
+        std::ofstream f(path, std::ios::binary);
+        f << "[BLOCKED_PORTS]\r\n"
+          << "  8080\r\n"          // leading spaces, CRLF
+          << "443 \t\n"            // trailing space and tab
+          << "\t22\n"
+          << "99x\n"                // still rejected: not a number
+          << "70000\n"              // still rejected: out of range
+          << "   \n"                // blank after trimming: ignored
+          << "[BLOCKED_IPS]\n"
+          << "10.0.0.0/ 8\n"        // space after the slash
+          << " 172.16.0.0/12 \n"    // padded on both sides
+          << "192.168.0.0/1x\n";    // still rejected
+    }
+    RuleManager rm;
+    AEGIS_ASSERT(rm.loadRules(path));
+    AEGIS_ASSERT(rm.isPortBlocked(8080));
+    AEGIS_ASSERT(rm.isPortBlocked(443));
+    AEGIS_ASSERT(rm.isPortBlocked(22));
+    AEGIS_ASSERT(!rm.isPortBlocked(99));
+    AEGIS_ASSERT(!rm.isPortBlocked(70000 & 0xFFFF));
+    AEGIS_ASSERT_EQ(rm.getStats().blocked_ports, size_t{3});
+    AEGIS_ASSERT(rm.isIPBlocked(0x0A010203));   // 10.1.2.3
+    AEGIS_ASSERT(rm.isIPBlocked(0xAC1F0001));   // 172.31.0.1
+    AEGIS_ASSERT(!rm.isIPBlocked(0xC0A80001));  // 192.168.0.1: malformed rule dropped
+    AEGIS_ASSERT_EQ(rm.getStats().blocked_ips, size_t{2});
+    removeArtifacts({path});
+}
+
 void testRuleManagerRCUAndCIDR() {
     std::cout << "[Test] RuleManager copy-on-write and CIDR..." << std::endl;
     RuleManager rm;
@@ -1551,7 +1587,7 @@ int main(int argc, char** argv) {
                   testPacketPoolCrossThread}},
         {"parser", {testPacketParserBasic, testPacketParserMalformedAndProtocols}},
         {"tracker", {testConnectionTrackerBasic}},
-        {"rules", {testRuleManagerRCUAndCIDR, testRuleSemantics}},
+        {"rules", {testRuleManagerRCUAndCIDR, testRuleSemantics, testRulesWhitespacePaddedPortAndCidr}},
         {"dispatch", {testDispatchSymmetryAndSpread}},
         {"worker", {testPipelineBasic, testStageDrainsQueuedInputOnStop, testWorkerDoesNotAbandonWhenOutputFull}},
         {"engine", {testDPIEngineEndToEnd, testEngineCorpusTopologies, testEngineBackpressureLargeCorpus,

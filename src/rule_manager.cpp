@@ -26,6 +26,16 @@ bool iequalsLowered(std::string_view s, std::string_view lowered) noexcept {
     return true;
 }
 
+// Strips leading/trailing ASCII whitespace. Numeric rule fields were parsed
+// with std::stoi in v1.0, which tolerated surrounding whitespace; padded
+// rules must keep loading.
+std::string_view trimAscii(std::string_view s) noexcept {
+    auto ws = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f'; };
+    while (!s.empty() && ws(s.front())) s.remove_prefix(1);
+    while (!s.empty() && ws(s.back())) s.remove_suffix(1);
+    return s;
+}
+
 } // namespace
 
 RuleManager::RuleManager() : active_rules_(std::make_shared<const RuleTable>()) {}
@@ -90,11 +100,12 @@ void RuleManager::unblockIP(std::string_view ip) {
 }
 
 void RuleManager::blockSubnet(std::string_view subnet_cidr) {
+    subnet_cidr = trimAscii(subnet_cidr);
     size_t slash = subnet_cidr.find('/');
     if (slash == std::string_view::npos) return;
 
-    std::string_view ip_part = subnet_cidr.substr(0, slash);
-    std::string_view mask_part = subnet_cidr.substr(slash + 1);
+    std::string_view ip_part = trimAscii(subnet_cidr.substr(0, slash));
+    std::string_view mask_part = trimAscii(subnet_cidr.substr(slash + 1));
 
     if (mask_part.empty() || mask_part.size() > 2) return;
     int bits = 0;
@@ -377,9 +388,10 @@ bool RuleManager::loadRules(const std::string& filename) {
             blockDomain(line);
         } else if (current_section == "[BLOCKED_PORTS]") {
             // Reject malformed ports instead of throwing out of loadRules().
+            const std::string_view digits = trimAscii(line);
             uint32_t port = 0;
-            bool ok = line.size() <= 5;
-            for (char c : line) {
+            bool ok = !digits.empty() && digits.size() <= 5;
+            for (char c : digits) {
                 if (c < '0' || c > '9') { ok = false; break; }
                 port = port * 10 + static_cast<uint32_t>(c - '0');
             }
