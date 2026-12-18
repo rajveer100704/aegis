@@ -1426,6 +1426,25 @@ void testEngineRepeatedRunsAndLifecycle() {
     }
 }
 
+// Opt-in self-test of the stall watchdog (not part of the default run or of
+// CTest). Starts a pipeline and deliberately never closes its inputs: a real
+// "missing close" stall. Expected outcome with AEGIS_TEST_WATCHDOG_SEC=N set:
+// two identical snapshots, "no forward progress", abort (non-zero exit).
+void testWatchdogSelfTest() {
+    std::cout << "[Test] Watchdog self-test: pipeline started, inputs never closed..." << std::endl;
+    if (!std::getenv("AEGIS_TEST_WATCHDOG_SEC")) {
+        std::cout << "  AEGIS_TEST_WATCHDOG_SEC not set; nothing to test" << std::endl;
+        return;
+    }
+    DPIEngine::Config cfg;
+    cfg.workers_per_lb = 2;
+    DPIEngine e(cfg);
+    AEGIS_ASSERT(e.initialize());
+    Watchdog::EngineScope watch(e);
+    e.start();
+    for (;;) std::this_thread::sleep_for(std::chrono::seconds(1)); // the watchdog must end this
+}
+
 // ============================================================================
 // Runner
 // ============================================================================
@@ -1447,6 +1466,7 @@ int main(int argc, char** argv) {
         {"engine", {testDPIEngineEndToEnd, testEngineCorpusTopologies, testEngineBackpressureLargeCorpus,
                     testEngineInputErrors, testEngineStopDuringIngestion, testEngineRepeatedRunsAndLifecycle}},
         {"alloc", {testHotPathAllocationFree}},
+        {"watchdog_selftest", {testWatchdogSelfTest}}, // opt-in only, never in `order`
     };
     const std::vector<std::string> order = {"queue", "pool", "parser", "tracker", "rules",
                                             "dispatch", "worker", "engine", "alloc"};
