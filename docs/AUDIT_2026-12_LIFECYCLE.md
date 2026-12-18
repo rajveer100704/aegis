@@ -76,3 +76,112 @@ allocation in `ConnectionTracker` and the parsers.
 See 09_BENCHMARK.md for measured numbers and README "Testing" for the commands.
 Release (Windows MinGW and Linux GCC), ASan+UBSan (Linux GCC 11) and TSan
 (Linux GCC 11) all pass the 9 test groups plus the benchmark smoke test.
+
+## 6. Follow-up: TSan stall investigation and close contract
+
+### 6.1 The observation
+
+One TSan CTest run (tree at `87457a4`, WSL2, GCC 11.4, `-j1`, ASLR disabled
+with `setarch -R`) hit the 900 s CTest `TIMEOUT` in the `engine` group (911 s
+reported). The last line printed was the start of the repeated-runs /
+lifecycle test. Before the watchdog existed nothing else was captured. The
+run happened shortly after WSL was restarted following a host disk-full
+incident.
+
+### 6.2 Reproduction attempts (all TSan unless noted)
+
+| Run | Tree | Iterations | Result | Engine-group wall time |
+|---|---|---|---|---|
+| CTest | `87457a4` | 1 | **timeout** | > 900 s |
+| isolated probe with per-test timestamps | `87457a4` | 1 | pass | 194 s (lifecycle test: 38 s) |
+| stress loop, `/proc` snapshot on stall | `87457a4` | 4 | 4 pass | 368, 191, 189, 191 s |
+| CTest | `fb02cce` | 1 | completed; failed on a TSan false positive in the new watchdog (see 6.5) | 217 s |
+| CTest | `75a5286` | 1 | pass | 216 s |
+| `/usr/bin/time -v` profile | `75a5286` | 1 | pass | 224 s |
+| stress loop with watchdog, RSS and faults | `2c131c9` | 6 | 6 pass | 317, 201, 291, 179, 194, 142 s |
+| **Release** (non-TSan) loop | `87457a4` | 40 | 40 pass | 23–45 s |
+
+The stall did not recur in 13 further TSan executions of the engine group or
+in 40 Release executions.
+
+### 6.3 What the evidence shows
+
+* **No deadlock found by audit.** Every `close()` call site was re-checked
+  (§6.4). The writer only marks a queue done after an acquire load of `closed`
+  plus an empty check, and every close happens after its producer's last push.
+  The externally fed lifecycle path (the test thread acting as reader) keeps
+  one pool acquirer and one releaser.
+* **No contract violation observed.** Sanitizer builds now report any
+  `close()` that overlaps a push. All 32 test functions under ASan+UBSan and
+  under TSan, plus a Windows Release build with the checks forced on, reported
+  none.
+* **TSan serialises the spinning pipeline.** Under TSan the engine process
+  received 69–101% CPU in total (one core), although it runs 5–11 spinning
+  threads on 4 vCPUs. It recorded about 940,000 involuntary context switches
+  per engine-group run, and wall time varied 2.6× (142–368 s) across identical
+  runs. Peak RSS was steady at 2.33–2.34 GB, with no major faults and no swap
+  (vmstat over 83 samples: 0 KB swapped, at least 1.9 GB free).
+* **Root cause: undetermined.** The 911 s run is 2.5× the slowest observed
+  pass. That is consistent with the extreme tail of the TSan
+  serialisation-plus-scheduler variance above (possibly worsened by host
+  activity after the WSL restart), but this was **not proven**: no state was
+  captured during the stall. A real stall now produces evidence (§6.6).
+
+### 6.4 Queue close/push/pop race (re-audit)
+
+The race is real. Here is the sequence:
+
+1. The producer passes the `closed` check.
+2. The producer is preempted.
+3. Another thread calls `close()`.
+4. The consumer sees `closed` and an empty queue, and `blockingPop()` returns false.
+5. The producer publishes. Its push returns **true**, and the element is stranded.
+
+No memory ordering prevents this; the interleaving is allowed even with all
+operations `seq_cst`. The `cancel()` stress test observes it in practice:
+25 elements over 300 rounds in one Windows run, 8 in another.
+
+Resolution (smallest correct design; no fence added to the Release fast path):
+
+* `close()` is the completion signal, with the **precondition** that it
+  happens-after the producer's last push. All pipeline call sites satisfy it;
+  `PacketWorker::stop()`, `LoadBalancer::stop()` and `DPIEngine` external
+  feeding document it.
+* `cancel()` is the third-thread abort. A racing push may strand an element,
+  which is never destroyed and is reclaimed by `pop()` after joining.
+* `AEGIS_QUEUE_CONTRACT_CHECKS` (forced on in sanitizer builds) is a Dekker
+  pairing that reports every overlapping `close()`. It is tested
+  deterministically.
+* `processFile()` now also fails on `stage_rejected`, `buffers_outstanding`
+  or `invalid_releases` being non-zero, so a stranded block can never be
+  reported as success.
+
+### 6.5 Issues found and fixed during this follow-up
+
+| Issue | Fix |
+|---|---|
+| Third-thread `close()` could make `blockingPop()` report completion before an in-flight push published | Contract + `cancel()` + checked mode (§6.4) |
+| `processFile()` success did not require all blocks returned and no stage rejections | Success criteria extended; tests assert `stage_rejected == 0` |
+| Benchmark metadata recorded the git SHA at CMake configure time, so incremental builds reported a stale commit | Build-info header regenerated on every build |
+| Watchdog's `condition_variable::wait_for` caused a TSan "double lock" report in every group. libstdc++ 11 uses `pthread_cond_clockwait`, which GCC 11's TSan does not intercept (tooling limitation, not an Aegis race) | Atomic stop flag polled in 100 ms slices |
+
+### 6.6 Diagnostics now in place
+
+Every CTest group runs with `AEGIS_TEST_WATCHDOG_SEC=300`. If nothing
+completes for 300 s, the watchdog prints the current test, two
+`DPIEngine::diagnosticSnapshot()` dumps 10 s apart (per-stage queue depth,
+closed and running flags, counters, pool occupancy), and process and system
+memory. It aborts only if a running pipeline is frozen. The opt-in
+`aegis_tests watchdog_selftest` group demonstrates this on a deliberate
+missing-close stall. On Windows and on Linux TSan it aborted after printing
+identical snapshots that show the unclosed LB input.
+
+### 6.7 Remaining TSan limitations
+
+* TSan needs ASLR disabled on this WSL kernel (`setarch -R`); CI uses
+  `vm.mmap_rnd_bits=28` instead.
+* TSan engine-group time is highly variable (142–368 s observed against a
+  900 s limit) because spin-waiting threads are effectively serialised. A
+  timeout under TSan should be read together with the watchdog output, not
+  taken as a deadlock by default.
+

@@ -604,7 +604,7 @@ void printHuman(const EnvInfo& e, const Options& o) {
               << " arch           : " << e.arch << "\n"
               << " compiler       : " << e.compiler << ", __cplusplus " << e.cxx_standard << "\n"
               << " build          : " << e.build_type << " [" << e.cxx_flags << "] sanitizer=" << e.sanitizer << "\n"
-              << " commit         : " << e.git_sha << " (dirty at configure: " << e.git_dirty << ")\n"
+              << " commit         : " << e.git_sha << " (tracked files dirty at build: " << e.git_dirty << ")\n"
               << " timestamp      : " << e.timestamp_utc << "\n"
               << " timer          : " << e.timer_source << " (" << std::setprecision(4) << e.timer_ns_per_tick
               << " ns/tick, invariant TSC: " << (e.tsc_invariant ? "yes" : "no")

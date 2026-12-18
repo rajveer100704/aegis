@@ -54,7 +54,8 @@ log.
   `SetThreadAffinityMask`). A pinning failure is reported in the metadata and
   the run continues unpinned.
 * **Environment metadata** (JSON): CPU model, logical CPUs, OS, kernel,
-  compiler, flags, build type, git SHA and dirty flag at configure time, timer
+  compiler, flags, build type, git SHA and dirty flag (refreshed at every build;
+  the JSON key is `git_dirty_at_configure` for schema compatibility), timer
   source and calibration, measured timer overhead and steady_clock resolution, affinity, UTC timestamp. (The command line is not recorded; it is given with each published result.)
 
 ## 4. Current results
